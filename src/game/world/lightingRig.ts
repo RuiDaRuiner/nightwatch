@@ -1,0 +1,170 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { getDaylightFactor } from '../time/clock';
+import { WeatherState } from '../types';
+
+export interface LightingRig {
+  updateForTimeOfDay: (
+    minuteOfDay: number,
+    elapsedSec: number,
+    reducedFlicker: boolean,
+    weather?: WeatherState,
+    skylineMat?: THREE.MeshBasicMaterial,
+  ) => void;
+  dispose: () => void;
+}
+
+const _nightBg = new THREE.Color(0x060910);
+const _dayBg = new THREE.Color(0x28384c);
+const _stormBg = new THREE.Color(0x0b121d);
+const _currentBg = new THREE.Color();
+
+const _nightHemiSky = new THREE.Color(0x3a5278);
+const _dayHemiSky = new THREE.Color(0xdbeafe);
+const _nightHemiGround = new THREE.Color(0x10141c);
+const _dayHemiGround = new THREE.Color(0x333c48);
+
+const _nightKeyColor = new THREE.Color(0x6b8cc2);
+const _dayKeyColor = new THREE.Color(0xfff1d6);
+const _skyNightTint = new THREE.Color(0x90a8c8);
+const _skyDayTint = new THREE.Color(0xffffff);
+const _skyStormTint = new THREE.Color(0x73869c);
+const _skyWorkTint = new THREE.Color();
+
+export function createOfficeLightingRig(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  shadowsEnabled: boolean,
+  ceilingPanels: THREE.MeshStandardMaterial[],
+): LightingRig {
+  // Mandatory procedural studio environment reflection map via RoomEnvironment
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.45;
+  pmrem.dispose();
+
+  scene.background = _nightBg.clone();
+  scene.fog = new THREE.FogExp2(0x060910, 0.022);
+
+  // Cool sky/ground Hemisphere fill
+  const hemi = new THREE.HemisphereLight(0x3a5278, 0x10141c, 0.65);
+  hemi.position.set(0, 12, 0);
+  scene.add(hemi);
+
+  // Warm key DirectionalLight (single shadow caster covering SOC + West Wing + Pantry)
+  const keyLight = new THREE.DirectionalLight(0x6b8cc2, 0.75);
+  keyLight.position.set(-4, 11, -10);
+  keyLight.castShadow = shadowsEnabled;
+  if (shadowsEnabled) {
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 36;
+    keyLight.shadow.camera.left = -18;
+    keyLight.shadow.camera.right = 12;
+    keyLight.shadow.camera.top = 14;
+    keyLight.shadow.camera.bottom = -14;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+  }
+  scene.add(keyLight);
+
+  // Localized pools of office lighting (capped at 5 PointLights)
+  const playerDeskLamp = new THREE.PointLight(0xfbbf24, 2.2, 6.5, 1.8);
+  playerDeskLamp.position.set(-6.1, 1.35, -4.05);
+  scene.add(playerDeskLamp);
+
+  const marcusDeskLamp = new THREE.PointLight(0xf59e0b, 1.9, 6.0, 1.8);
+  marcusDeskLamp.position.set(-2.3, 1.35, -4.05);
+  scene.add(marcusDeskLamp);
+
+  const corridorLight = new THREE.PointLight(0x93c5fd, 1.4, 7.5, 1.7);
+  corridorLight.position.set(4.8, 2.8, -4.2);
+  scene.add(corridorLight);
+
+  const pantryLight = new THREE.PointLight(0xfde68a, 1.9, 8.0, 1.7);
+  pantryLight.position.set(5.4, 2.8, 2.4);
+  scene.add(pantryLight);
+
+  const westWingLight = new THREE.PointLight(0x93c5fd, 1.45, 9.5, 1.65);
+  westWingLight.position.set(-12.2, 2.75, -0.5);
+  scene.add(westWingLight);
+
+  const updateForTimeOfDay = (
+    minuteOfDay: number,
+    elapsedSec: number,
+    reducedFlicker: boolean,
+    weather?: WeatherState,
+    skylineMat?: THREE.MeshBasicMaterial,
+  ) => {
+    const rawDaylight = getDaylightFactor(minuteOfDay);
+    const stormDim = weather ? weather.intensity * 0.35 : 0;
+    const daylight = Math.max(0, rawDaylight * (1 - stormDim));
+
+    _currentBg.copy(_nightBg).lerp(_dayBg, daylight);
+    if (weather && weather.intensity > 0.4) {
+      _currentBg.lerp(_stormBg, weather.intensity * 0.35);
+    }
+
+    if (scene.background instanceof THREE.Color) {
+      scene.background.copy(_currentBg);
+    }
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.copy(_currentBg);
+      const baseFog = THREE.MathUtils.lerp(0.024, 0.011, daylight);
+      scene.fog.density = baseFog + (weather ? weather.intensity * 0.006 : 0);
+    }
+
+    if (skylineMat) {
+      _skyWorkTint.copy(_skyNightTint).lerp(_skyDayTint, daylight);
+      if (weather && weather.intensity > 0.3) {
+        _skyWorkTint.lerp(_skyStormTint, weather.intensity * 0.45);
+      }
+      skylineMat.color.copy(_skyWorkTint);
+    }
+
+    // Gentle exterior thunderstorm flash if enabled
+    let lightningBoost = 0;
+    if (!reducedFlicker && weather?.condition === 'Thunderstorm') {
+      const stormCycle = elapsedSec % 23;
+      if (stormCycle > 22.15 && stormCycle < 22.42) {
+        lightningBoost = 0.85;
+      }
+    }
+
+    hemi.color.copy(_nightHemiSky).lerp(_dayHemiSky, daylight);
+    hemi.groundColor.copy(_nightHemiGround).lerp(_dayHemiGround, daylight);
+    hemi.intensity = THREE.MathUtils.lerp(0.55, 1.15, daylight) + lightningBoost * 0.45;
+
+    keyLight.color.copy(_nightKeyColor).lerp(_dayKeyColor, daylight);
+    keyLight.intensity = THREE.MathUtils.lerp(0.55, 1.55, daylight) + lightningBoost * 1.4;
+
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.32, 0.72, daylight);
+
+    let corridorMod = 1;
+    if (!reducedFlicker && rawDaylight < 0.25) {
+      const cycle = elapsedSec % 17;
+      if (cycle > 16.4 && cycle < 16.75) {
+        corridorMod = Math.sin(elapsedSec * 65) > 0 ? 0.35 : 1.05;
+      }
+    }
+
+    corridorLight.intensity = THREE.MathUtils.lerp(1.1, 1.8, rawDaylight) * corridorMod;
+    pantryLight.intensity = THREE.MathUtils.lerp(1.6, 2.1, rawDaylight);
+    westWingLight.intensity = THREE.MathUtils.lerp(1.25, 1.85, rawDaylight);
+    playerDeskLamp.intensity = THREE.MathUtils.lerp(2.4, 0.9, rawDaylight);
+    marcusDeskLamp.intensity = THREE.MathUtils.lerp(2.1, 0.8, rawDaylight);
+
+    ceilingPanels.forEach((mat, idx) => {
+      const base = THREE.MathUtils.lerp(0.32, 0.95, rawDaylight);
+      mat.emissiveIntensity = idx === 5 ? base * corridorMod : base;
+    });
+  };
+
+  return {
+    updateForTimeOfDay,
+    dispose: () => {
+      envTex.dispose();
+    },
+  };
+}

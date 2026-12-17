@@ -1,0 +1,6 @@
+{
+  "name": "NIGHTWATCH",
+  "description": "PS1-inspired 3D living office and defensive cybersecurity SOC career simulation set at Asterion Technologies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

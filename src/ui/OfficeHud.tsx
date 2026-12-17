@@ -1,0 +1,341 @@
+import { Volume2, VolumeX, Pause, Save, Settings, Users } from 'lucide-react';
+import { getCameraZone } from '../game/content/officeLayout';
+import { getNeedWarnings } from '../game/needs/needs';
+import { useNightwatchStore } from '../game/store';
+import { formatCalendarDate, formatClockTime, getShiftType } from '../game/time/clock';
+import { formatWeatherLabel } from '../game/weather/weatherSimulation';
+import { OfficeAudioEngine } from '../game/audio/audioEngine';
+
+interface OfficeHudProps {
+  audioEngine: OfficeAudioEngine;
+}
+
+function NeedBar({
+  label,
+  value,
+  inverted = false,
+}: {
+  label: string;
+  value: number;
+  inverted?: boolean;
+}) {
+  const rounded = Math.round(value);
+  const isCritical = inverted ? rounded >= 75 : rounded <= 25;
+  const isWarn = inverted ? rounded >= 55 : rounded <= 45;
+
+  const barColor = isCritical
+    ? 'bg-rose-500'
+    : isWarn
+      ? 'bg-amber-400'
+      : 'bg-emerald-400';
+
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <span className="w-16 text-slate-300 shrink-0">{label}</span>
+      <div className="h-1.5 w-24 overflow-hidden rounded-sm bg-slate-800">
+        <div
+          className={`h-full transition-all duration-300 ${barColor}`}
+          style={{ width: `${Math.max(4, Math.min(100, rounded))}%` }}
+        />
+      </div>
+      <span className="w-7 text-right font-mono-tabular text-[11px] text-slate-400">
+        {rounded}
+      </span>
+    </div>
+  );
+}
+
+export function OfficeHud({ audioEngine }: OfficeHudProps) {
+  const clock = useNightwatchStore((s) => s.clock);
+  const weather = useNightwatchStore((s) => s.weather);
+  const player = useNightwatchStore((s) => s.player);
+  const npcs = useNightwatchStore((s) => s.npcs);
+  const settings = useNightwatchStore((s) => s.settings);
+  const activePrompt = useNightwatchStore((s) => s.activePrompt);
+  const activeDialogue = useNightwatchStore((s) => s.activeDialogue);
+  const feedbackBanner = useNightwatchStore((s) => s.feedbackBanner);
+  const transitionOverlayText = useNightwatchStore((s) => s.transitionOverlayText);
+
+  const setSpeedMultiplier = useNightwatchStore((s) => s.setSpeedMultiplier);
+  const toggleClockPause = useNightwatchStore((s) => s.toggleClockPause);
+  const setPhase = useNightwatchStore((s) => s.setPhase);
+  const setActiveModal = useNightwatchStore((s) => s.setActiveModal);
+  const updateSettings = useNightwatchStore((s) => s.updateSettings);
+  const triggerActiveInteraction = useNightwatchStore((s) => s.triggerActiveInteraction);
+  const selectDialogueChoice = useNightwatchStore((s) => s.selectDialogueChoice);
+  const dismissDialogue = useNightwatchStore((s) => s.dismissDialogue);
+
+  const roomLabel = getCameraZone(player.currentRoom).label;
+  const shift = getShiftType(clock.minuteOfDay);
+  const weatherLabel = formatWeatherLabel(weather.condition, clock.minuteOfDay);
+  const onDutyCount = npcs.filter((n) => n.onDuty && n.activity !== 'off_duty').length;
+  const warnings = settings.needReminders ? getNeedWarnings(player.needs) : [];
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-5">
+      {/* Top Row: Left Clock/Location/Weather + Right Utility Controls */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="pointer-events-auto rounded border border-slate-700/80 bg-[#0b1018]/92 px-3.5 py-2.5 shadow-lg">
+          <div className="flex items-baseline gap-3">
+            <span className="font-mono-tabular text-2xl font-semibold tracking-tight text-amber-300">
+              {formatClockTime(clock.minuteOfDay)}
+            </span>
+            <span className="text-xs font-medium text-slate-300">
+              {formatCalendarDate(clock.day)} · {shift} Shift
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            <span className="text-slate-200">{roomLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {weatherLabel}, {weather.temperatureC}°C
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{onDutyCount} Colleagues On Floor</span>
+          </div>
+          <div className="mt-2 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                toggleClockPause();
+              }}
+              className={`rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                clock.paused
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {clock.paused ? 'Resume' : 'Hold Clock'}
+            </button>
+            {([1, 2, 5] as const).map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setSpeedMultiplier(spd);
+                }}
+                className={`rounded px-2 py-0.5 font-mono-tabular text-[11px] cursor-pointer ${
+                  clock.speedMultiplier === spd && !clock.paused
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {spd}x
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Top-Right Compact Utility Controls */}
+        <div className="pointer-events-auto flex items-center gap-1.5 rounded border border-slate-700/80 bg-[#0b1018]/92 p-1.5 shadow-lg">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Floor Roster"
+            title="Staff Roster & Building Log"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              audioEngine.play('click');
+              setActiveModal('roster');
+            }}
+            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>Roster</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Save and Load"
+            title="Save and Load"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              audioEngine.play('click');
+              setActiveModal('saves');
+            }}
+            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>Saves</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Settings"
+            title="Settings"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              audioEngine.play('click');
+              setActiveModal('settings');
+            }}
+            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            <span>Settings</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={settings.audio.muted ? 'Unmute Audio' : 'Mute Audio'}
+            title="Mute / Unmute [M]"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              updateSettings((prev) => ({
+                ...prev,
+                audio: { ...prev.audio, muted: !prev.audio.muted },
+              }));
+            }}
+            className="rounded p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            {settings.audio.muted ? (
+              <VolumeX className="h-4 w-4 text-rose-400" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-slate-200" />
+            )}
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Pause Game"
+            title="Pause [Esc / P]"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setPhase('paused');
+            }}
+            className="rounded p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <Pause className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Middle Feedback / Interactive Dialogue / Privacy Transition */}
+      <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-2">
+        {feedbackBanner && (
+          <div
+            role="status"
+            className={`rounded border px-4 py-2 text-xs font-medium shadow-lg ${
+              feedbackBanner.tone === 'positive'
+                ? 'border-emerald-500/40 bg-[#0b1714]/95 text-emerald-200'
+                : feedbackBanner.tone === 'warning'
+                  ? 'border-amber-500/50 bg-[#1a140a]/95 text-amber-200'
+                  : 'border-slate-600 bg-[#0b1018]/95 text-slate-200'
+            }`}
+          >
+            {feedbackBanner.text}
+          </div>
+        )}
+
+        {activeDialogue && (
+          <div
+            data-testid="npc-dialogue-box"
+            className="pointer-events-auto w-full rounded border border-slate-600 bg-[#0b1018]/96 p-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-amber-300">
+                {activeDialogue.speaker}{' '}
+                <span className="text-slate-400 font-normal">
+                  · {activeDialogue.role} · Trust {activeDialogue.trust}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={dismissDialogue}
+                className="rounded px-2 py-0.5 text-xs text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+              >
+                Close [E]
+              </button>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-slate-200">
+              &ldquo;{activeDialogue.text}&rdquo;
+            </p>
+            {activeDialogue.choices.length > 0 && (
+              <div className="mt-3 flex flex-col gap-1.5 border-t border-slate-800 pt-3">
+                {activeDialogue.choices.map((choice, idx) => (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      audioEngine.play('dialogue');
+                      selectDialogueChoice(choice.id);
+                    }}
+                    className="flex items-center gap-2.5 rounded border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-left text-xs text-slate-200 hover:border-amber-400/60 hover:bg-slate-800 cursor-pointer"
+                  >
+                    <span className="font-mono-tabular text-[11px] font-semibold text-amber-300">
+                      [{idx + 1}]
+                    </span>
+                    <span>{choice.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Row: Left Needs Panel + Center Interaction Prompt */}
+      <div className="flex items-end justify-between gap-4">
+        <div className="pointer-events-auto rounded border border-slate-700/80 bg-[#0b1018]/92 px-3.5 py-2.5 shadow-lg">
+          <div className="mb-1.5 flex items-center justify-between gap-3 text-xs font-medium text-slate-200">
+            <span>{player.name}</span>
+            <span className="text-[11px] text-slate-400">{player.roleTitle}</span>
+          </div>
+          <div className="space-y-1">
+            <NeedBar label="Energy" value={player.needs.energy} />
+            <NeedBar label="Focus" value={player.needs.focus} />
+            <NeedBar label="Thirst" value={player.needs.thirst} inverted />
+            <NeedBar label="Hunger" value={player.needs.hunger} inverted />
+            <NeedBar label="Bladder" value={player.needs.bladder} inverted />
+            <NeedBar label="Stress" value={player.needs.stress} inverted />
+          </div>
+          {warnings.length > 0 && (
+            <p className="mt-2 text-[11px] text-amber-300">{warnings[0]}</p>
+          )}
+        </div>
+
+        {/* Center-Bottom Contextual Interaction Prompt */}
+        <div className="mx-auto mb-1">
+          {activePrompt && (
+            <button
+              type="button"
+              data-testid="interaction-prompt"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                audioEngine.unlock();
+                const res = triggerActiveInteraction();
+                if (res.sound) audioEngine.play(res.sound);
+              }}
+              className="pointer-events-auto flex items-center gap-3 rounded border border-amber-400/60 bg-[#0e141f]/95 px-4 py-2.5 text-left shadow-lg transition-colors hover:border-amber-300 hover:bg-[#151e2e] cursor-pointer"
+            >
+              <span className="flex h-6 w-6 items-center justify-center rounded border border-amber-400/70 bg-amber-500/20 font-mono-tabular text-xs font-semibold text-amber-300">
+                E
+              </span>
+              <div>
+                <div className="text-xs font-semibold text-slate-100">
+                  {activePrompt.label}
+                </div>
+                <div className="text-[11px] text-slate-400">{activePrompt.sublabel}</div>
+              </div>
+            </button>
+          )}
+        </div>
+
+        <div className="hidden md:block text-right text-[11px] text-slate-400 bg-[#0b1018]/85 border border-slate-800 rounded px-3 py-1.5">
+          WASD Move · Shift Brisk · E Interact · Esc Pause
+        </div>
+      </div>
+
+      {/* Closed-door Privacy / Rest Fade Transition */}
+      {transitionOverlayText && (
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#05070c]/95">
+          <div className="rounded border border-slate-700 bg-[#0b1018] px-6 py-4 text-sm font-medium text-slate-200">
+            {transitionOverlayText}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

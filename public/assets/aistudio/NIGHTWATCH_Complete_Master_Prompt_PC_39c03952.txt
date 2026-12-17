@@ -1,0 +1,1879 @@
+NIGHTWATCH
+COMPLETE MASTER DEVELOPMENT PROMPT
+PC-ONLY EDITION
+PS1-INSPIRED 3D LIVING OFFICE + DEFENSIVE SOC CAREER SIMULATION
+
+DOCUMENT PURPOSE
+This is the authoritative product vision and development specification for NIGHTWATCH. Treat all sections as one integrated game design. Do not implement only the dashboard and call the game complete. The intended experience is a living, explorable 3D office simulation connected directly to a deep, persistent cybersecurity operations career game.
+
+The game is designed specifically for Windows desktop PC. It is not a mobile-first or phone-browser game. Prioritize keyboard and mouse, desktop resolution, stable frame rate, readable UI, and efficient use of mid-range PC hardware.
+
+======================================================================
+0. EXECUTIVE VISION
+======================================================================
+
+Create NIGHTWATCH: a PC-only, single-player, local-first game combining:
+
+1. A PS1-era-inspired 3D office life simulation.
+2. A defensive cybersecurity Security Operations Center (SOC) simulator.
+3. A long-term career progression and workplace management simulation.
+4. A persistent fictional company whose people, systems, projects, and security posture evolve.
+5. A subtle psychological-horror atmosphere focused on lonely night shifts, fatigue, empty corridors, strange sounds, and environmental storytelling.
+
+The player is a human employee working at ASTERION TECHNOLOGIES, a fictional enterprise. The player physically explores the office as a 3D character. To perform cybersecurity work, the player must approach a workstation, interact with the computer, sit down, and enter the in-game NIGHTWATCH SOC interface.
+
+The player also has a life outside the computer: they become tired, hungry, thirsty, stressed, distracted, and need restroom breaks. They can make coffee, eat, drink water, rest, socialize, and move around the office. NPC coworkers have their own schedules, needs, routines, relationships, and work responsibilities.
+
+The office must feel alive even when the player is not interacting with it. NPCs move around, work, take breaks, talk, attend meetings, and leave after their shifts. The world changes with time, weather, staffing, incidents, and career progression.
+
+The SOC layer must be deep enough to support a long career: alert triage, investigations, evidence correlation, incident response, threat hunting against fictional data, digital forensics, detection engineering, threat intelligence, team leadership, projects, budgets, and enterprise security strategy.
+
+The target is a game that can support approximately 100–300+ hours of meaningful play through varied career paths, persistent consequences, evolving company conditions, authored and procedural scenarios, and replayability. Do not inflate playtime through repetitive filler or constant micromanagement.
+
+Core emotional fantasy:
+“You are working a real job in a real office. The office keeps living around you. Your decisions matter. Some shifts are calm, some are exhausting, and some nights feel unsettlingly quiet. Over time, you build a career, earn trust, develop a team, and improve the security of an entire company.”
+
+The player should feel like they are building a life and career, not merely clearing random alerts or collecting XP.
+
+======================================================================
+1. PRODUCT IDENTITY
+======================================================================
+
+Title: NIGHTWATCH
+
+Setting: ASTERION TECHNOLOGIES, a fictional medium-to-large enterprise.
+
+Genre:
+- 3D life simulation.
+- Workplace simulation.
+- Defensive cybersecurity/SOC simulation.
+- Career and management simulation.
+- Narrative simulation.
+- Subtle atmospheric psychological horror.
+
+Platform:
+- Windows desktop PC only for the initial release.
+- Keyboard and mouse as primary controls.
+- Designed for 16:9 desktop monitors, with sensible support for other desktop aspect ratios.
+- Do not prioritize mobile touch controls.
+- Do not design the primary experience around phone browsers.
+
+Single-player. Local-first. No mandatory cloud account, external API, or internet connection after installation.
+
+Primary language: English. Keep text and content architecture localization-ready.
+
+Visual identity:
+- Inspired by late-1990s PlayStation survival-horror presentation.
+- Original art direction; do not copy protected characters, environments, logos, or exact assets from existing games.
+- Low-poly 3D geometry.
+- Low-resolution textures.
+- Restrained color palette.
+- Fixed or semi-fixed elevated three-quarter camera.
+- Strong environmental composition.
+- Limited, intentional lighting.
+- Slight pixelation, texture warping, dithering, or vertex wobble only where technically and aesthetically appropriate.
+- CRT glow and restrained screen effects.
+- Dark, moody office atmosphere, especially at night.
+- Keep UI text crisp and readable even when the 3D world uses retro rendering.
+
+The game should feel like a lost PS1-era office survival/life simulation, but with modern usability and deep simulation systems.
+
+======================================================================
+2. DESIGN PILLARS
+======================================================================
+
+A. A living workplace
+The office is a real navigable space, not a static menu background. People have routines and spaces have purposes.
+
+B. Physical presence
+The player controls a character who walks, sits, works, drinks, eats, rests, and interacts with objects.
+
+C. Work is performed at the workstation
+The SOC interface is an in-world computer experience. The player must physically reach and use a desk to access the main SOC workflow.
+
+D. Meaningful life/work balance
+Fatigue, hunger, thirst, stress, focus, and restroom needs influence comfort and work quality, but must not become tedious survival meters.
+
+E. Credible defensive cybersecurity
+The SOC layer uses fictional telemetry and safe abstracted actions. It must teach defensive reasoning without interacting with real targets.
+
+F. Persistent career
+The player advances through a professional career with changing responsibilities, specialization, colleagues, and authority.
+
+G. Subtle horror through atmosphere
+The office can feel eerie at night without turning the game into a combat or monster-survival game.
+
+H. Consequences and continuity
+The company remembers decisions. NPCs remember meaningful events. Projects and incidents have lasting effects.
+
+I. Technical restraint
+The game must run smoothly on a mid-range Windows desktop. Visual ambition must not compromise stability or responsiveness.
+
+======================================================================
+3. TARGET HARDWARE AND PERFORMANCE
+======================================================================
+
+Design and test for a practical mid-range PC baseline:
+- Windows 10/11 64-bit.
+- CPU class: AMD Ryzen 5 5600G or comparable.
+- GPU class: AMD Radeon RX 6600 XT 8 GB or comparable.
+- RAM: 16 GB.
+- SSD recommended.
+- Desktop keyboard and mouse.
+- 1080p target resolution.
+
+Performance goals:
+- Target 60 FPS at 1080p on the baseline system under normal office conditions.
+- Allow a 30 FPS cap or lower graphics preset for weaker systems.
+- Avoid excessive VRAM use.
+- Avoid expensive real-time global illumination.
+- Avoid large numbers of dynamic shadow-casting lights.
+- Use baked lighting, lightmaps, vertex colors, or carefully chosen static lighting where practical.
+- Use low-poly assets and compact textures.
+- Use texture atlases where useful.
+- Use instancing for repeated props.
+- Use level-of-detail or visibility-based simplification for distant objects.
+- Avoid simulating detailed behavior for NPCs outside the active area.
+- Use efficient pathfinding and update rates.
+- Avoid unbounded event logs, memory leaks, and unnecessary polling.
+- Profile CPU, GPU, memory, and frame time during development.
+
+Provide graphics settings:
+- Resolution.
+- Windowed / borderless fullscreen / fullscreen where supported.
+- V-sync.
+- Frame-rate cap.
+- Render scale.
+- Texture quality.
+- Shadow quality.
+- Ambient occlusion quality or toggle.
+- Anti-aliasing option.
+- Post-processing toggle.
+- Pixelation/retro effect strength.
+- Camera shake toggle.
+- Motion effects toggle.
+- Audio volume categories.
+
+Never require an AI model or background LLM to run the game. The core simulation must be deterministic and self-contained.
+
+======================================================================
+4. TECHNICAL ARCHITECTURE
+======================================================================
+
+Recommended stack:
+- React.
+- TypeScript.
+- Vite.
+- Three.js.
+- React Three Fiber where useful for React integration.
+- Drei only where it provides clear value.
+- Zustand or a similarly lightweight state manager.
+- IndexedDB for local saves and larger persistent data.
+- Vitest for unit and integration tests.
+- Playwright for desktop-browser end-to-end tests.
+- Optional desktop packaging later using Tauri or Electron, but do not make packaging a blocker for the first playable version.
+
+Important architecture rules:
+- Separate simulation logic from rendering and UI.
+- Separate 3D office state from SOC workflow state while keeping both synchronized through a shared authoritative game state.
+- Use typed domain models and clear interfaces.
+- Keep content data-driven.
+- Avoid giant components and monolithic files.
+- Avoid unnecessary dependencies.
+- Avoid global mutable state outside defined state-management boundaries.
+- Use deterministic seeded random generation for reproducible scenarios.
+- Use a fixed or controlled simulation timestep for world simulation.
+- Render frames independently from simulation ticks.
+- Support pausing and time scaling safely.
+- Use save schema versions and migration functions.
+- Autosave at safe checkpoints.
+- Support manual save, multiple slots, export, and import.
+- Handle corrupted or incompatible saves gracefully.
+- Keep the game playable offline after installation.
+- Do not transmit player data or telemetry externally.
+
+Suggested project modules:
+- app/
+- game/
+- game/world/
+- game/character/
+- game/needs/
+- game/npc/
+- game/navigation/
+- game/interactions/
+- game/time/
+- game/weather/
+- game/audio/
+- game/soc/
+- game/alerts/
+- game/incidents/
+- game/investigation/
+- game/response/
+- game/assets/
+- game/career/
+- game/projects/
+- game/company/
+- game/content/
+- persistence/
+- ui/
+- tests/
+- public/assets/
+
+The exact structure may vary, but preserve separation of concerns.
+
+======================================================================
+5. CAMERA, MOVEMENT, AND WORLD PRESENTATION
+======================================================================
+
+Camera direction:
+Use a PS1-inspired elevated three-quarter camera, similar to classic fixed-camera or semi-fixed-camera survival-horror and adventure games.
+
+Preferred approach:
+- Fixed camera zones for individual rooms and corridors.
+- Smooth camera transitions between zones.
+- Elevated angle that shows the character and room layout.
+- Optional limited camera rotation in selected areas if it improves navigation.
+- Do not default to a modern over-the-shoulder camera.
+- Do not use a purely top-down tactical view.
+- Do not use a freely orbiting camera as the primary presentation.
+
+Movement:
+- Keyboard movement using WASD or arrow keys.
+- Optional controller support later, but keyboard/mouse is the initial priority.
+- Contextual interaction key, preferably E.
+- Sprint or brisk-walk option only if it fits the tone; movement should not feel like an action game.
+- Character movement should respect walls, furniture, doors, and navigation boundaries.
+- Use smooth acceleration and deceleration.
+- Prevent clipping through desks, walls, and props.
+- Provide clear navigation cues without turning the office into a glowing waypoint maze.
+
+Interaction:
+- Contextual prompts appear when near usable objects.
+- Interactions should be consistent.
+- Objects should have meaningful feedback.
+- Avoid requiring pixel-perfect positioning.
+- The character should visibly approach, sit, stand, use, or interact with objects where feasible.
+
+Character animation states:
+- Idle.
+- Walk.
+- Brisk walk.
+- Turn.
+- Sit down.
+- Sitting idle.
+- Typing.
+- Mouse use.
+- Looking at monitor.
+- Stand up.
+- Drink.
+- Eat.
+- Make coffee.
+- Rest.
+- Yawn.
+- Stretch.
+- Rub eyes.
+- Cough or react to discomfort if appropriate.
+- Use restroom interaction with privacy handled through a closed-door or fade transition.
+- Talk.
+- Read phone or message.
+- React to sudden sound.
+- Sleep briefly if exhaustion becomes severe and the player permits it.
+
+Animations can be simple and low-poly, but transitions should be smooth enough to avoid robotic snapping.
+
+======================================================================
+6. THE 3D OFFICE WORLD
+======================================================================
+
+Create a coherent, navigable corporate office with recognizable spaces and a believable floor plan.
+
+Required spaces:
+1. SOC operations floor.
+2. Analyst workstations.
+3. Supervisor workstation.
+4. Manager office.
+5. Pantry/kitchenette.
+6. Coffee machine area.
+7. Water dispenser.
+8. Refrigerator and food storage.
+9. Restroom.
+10. Lounge/rest area.
+11. Meeting room.
+12. Reception.
+13. Corridors.
+14. Window areas with exterior views.
+15. Optional server/equipment room as a visual and fictional interaction area.
+16. Optional secure storage or evidence room for later career stages.
+
+Office objects:
+- Desks.
+- Chairs.
+- CRT or retro-inspired monitors.
+- Keyboards and mice.
+- Desk lamps.
+- Phones.
+- Papers and notebooks.
+- Coffee cups.
+- Water bottles.
+- Vending machine.
+- Coffee machine.
+- Refrigerator.
+- Microwave.
+- Sofa.
+- Plants.
+- Clocks.
+- Printers.
+- Filing cabinets.
+- Whiteboards.
+- Meeting room display.
+- Access-control doors.
+- Ceiling lights.
+- Windows.
+- Waste bins.
+- Emergency signage.
+
+The office must have a readable layout. The player should understand how to get from their desk to the pantry, restroom, meeting room, and exit.
+
+Environmental storytelling:
+- Personal objects on desks.
+- Colleague notes.
+- Sticky notes.
+- Empty coffee cups after long shifts.
+- Shift schedules on boards.
+- Incident-related printouts.
+- Changes to the office after promotions or projects.
+- Small details that reflect the company's current state.
+
+The office should gradually change as the company grows and the player advances. New workstations, equipment, decorations, access-controlled areas, or upgraded facilities may appear.
+
+======================================================================
+7. PLAYER CHARACTER AND PERSONAL ROUTINE
+======================================================================
+
+The player is a human employee with a persistent identity and a physical presence.
+
+Character customization at a modest scope:
+- Name or callsign.
+- A small set of body/face presets.
+- Hair options.
+- Clothing presets appropriate for office work.
+- Optional accessories.
+- Color variations.
+Do not spend the first development phase on a complex character creator.
+
+Player routine:
+- Arrive at work.
+- Enter the office.
+- Reach workstation.
+- Begin shift.
+- Perform SOC duties.
+- Take breaks.
+- Interact with coworkers.
+- Eat and drink.
+- Use restroom.
+- Manage fatigue.
+- Complete handover.
+- Leave work or continue an authorized overtime/on-call event.
+
+Do not force the player to simulate every mundane action. Use optional routines and sensible automation for low-impact needs.
+
+The player may:
+- Walk freely around accessible areas.
+- Sit at available seats.
+- Use the assigned workstation.
+- Use shared facilities.
+- Talk to colleagues.
+- Inspect selected environmental objects.
+- Rest during permitted breaks.
+- Review shift schedule.
+- Check personal status.
+
+The character should visibly reflect current condition through posture and animation:
+- Tired: slower idle, yawns, head dips.
+- Stressed: fidgeting, tense posture.
+- Comfortable: relaxed idle.
+- Focused: attentive posture at workstation.
+- Uncomfortable: subtle shifting when restroom need is high.
+- Hungry: occasional stomach discomfort animation or thought cue.
+Do not overdo exaggerated comedy.
+
+======================================================================
+8. NEEDS, HEALTHY ROUTINES, AND WORK PERFORMANCE
+======================================================================
+
+Implement a lightweight needs system.
+
+Core needs:
+- Energy / fatigue.
+- Hunger.
+- Thirst.
+- Bladder.
+- Focus.
+- Stress.
+- Mood / comfort.
+
+These are game-state abstractions, not medical simulations.
+
+Each need should:
+- Have a clear range, such as 0–100.
+- Have a defined direction (for example, high fatigue is bad; high energy is good).
+- Change gradually based on time and actions.
+- Have thresholds with clear effects.
+- Recover through appropriate activities.
+- Be visible in a compact status panel or character menu.
+- Avoid constant intrusive alerts.
+
+Suggested behavior:
+Energy:
+- Decreases gradually while awake and working.
+- Recovers through rest and sleep.
+- Very low energy causes yawning, slower interactions, and reduced focus.
+
+Hunger:
+- Increases gradually over a shift.
+- Eating restores comfort and may improve energy/focus.
+- Skipping meals for a long time can reduce mood and concentration.
+
+Thirst:
+- Increases gradually.
+- Drinking water restores it.
+- Excess caffeine is not a substitute for water.
+
+Bladder:
+- Increases after drinking and over time.
+- Restroom interaction reduces it.
+- High bladder need causes discomfort and distraction.
+- Do not create humiliating or graphic failure states.
+
+Focus:
+- Influenced by fatigue, stress, interruptions, workload, and breaks.
+- Low focus can make the player more likely to miss contextual clues in the fictional SOC interface, but should not randomly falsify evidence or make controls unreliable.
+- Rest and manageable workload restore focus.
+
+Stress:
+- Increases with high-priority incidents, unresolved work, poor handovers, conflict, and overtime.
+- Decreases through breaks, successful resolution, supportive interactions, and manageable workloads.
+- High stress may reduce mood and focus.
+
+Mood/comfort:
+- Influenced by needs, workplace conditions, relationships, and shift quality.
+- Use it to support characterization, not as a punitive survival meter.
+
+Consumables and activities:
+- Water.
+- Coffee.
+- Tea.
+- Snacks.
+- Meals.
+- Rest.
+- Social break.
+- Quiet time.
+
+Caffeine:
+- May temporarily improve alertness.
+- Excessive intake may increase restroom need or stress and affect later sleep quality.
+- Do not make coffee a magical solution to exhaustion.
+
+Need-system design rules:
+- Needs should evolve over tens of minutes or hours, not seconds.
+- Provide clear optional reminders.
+- Allow the player to customize how intrusive reminders are.
+- Never interrupt a critical incident decision with a trivial need warning.
+- Do not cause constant death/failure from ordinary needs.
+- Make breaks strategically relevant but not mandatory every few minutes.
+- Allow reasonable automation for non-critical routine actions.
+
+======================================================================
+9. SHIFT, CALENDAR, AND TIME SIMULATION
+======================================================================
+
+Create a coherent in-game calendar and clock.
+
+Support:
+- Day shifts.
+- Evening shifts.
+- Night shifts.
+- Weekends.
+- Days off.
+- On-call duty.
+- Overtime as an optional or consequential event.
+- Shift handovers.
+- Scheduled meetings.
+- Project deadlines.
+- Performance reviews.
+- Holidays or special company days as later content.
+
+Time controls:
+- Pause.
+- Resume.
+- Adjustable simulation speed.
+- Normal speed.
+- Faster time while walking or waiting, if desired.
+- Safe pause during important decisions.
+- Clear indication of current in-game date, time, and shift.
+
+The 3D world, NPC routines, needs, ambient lighting, SOC incidents, and calendar must use the same authoritative simulation clock.
+
+Do not allow time to advance unexpectedly while the player is reading a long incident report or making a high-impact decision unless the player explicitly enables that behavior.
+
+Night shift should feel different from day shift:
+- Fewer staff.
+- Lower general office activity.
+- More empty rooms.
+- More reliance on handovers and remote escalation.
+- Fatigue pressure.
+- Different ambience.
+- Occasional high-impact incidents that interrupt the quiet.
+
+======================================================================
+10. AUTONOMOUS NPC LIFE SIMULATION
+======================================================================
+
+NPCs are essential to making the office feel alive.
+
+Create a persistent cast of coworkers with:
+- Name.
+- Role.
+- Department.
+- Shift schedule.
+- Assigned workstation.
+- Skills and weaknesses.
+- Experience.
+- Needs and fatigue.
+- Workload.
+- Mood.
+- Relationships.
+- Personality traits.
+- Career goals.
+- Historical involvement in incidents.
+- Communication style.
+
+NPC routines:
+- Arrive at work.
+- Walk to their desks.
+- Sit and work.
+- Review fictional alerts.
+- Walk to the pantry.
+- Make coffee.
+- Drink water.
+- Eat.
+- Use the restroom through an appropriate closed-door transition.
+- Take breaks.
+- Talk with colleagues.
+- Attend meetings.
+- Help with incidents.
+- Hand over work.
+- Leave after their shift.
+- Occasionally work overtime if the story requires it.
+
+NPCs should not all move constantly. Natural life includes periods of stillness and focused work.
+
+NPC autonomy:
+- Use behavior states and utility scoring or a similarly understandable system.
+- Give each NPC a schedule and a set of allowed activities.
+- Select actions based on needs, schedule, work assignments, and local conditions.
+- Use navigation/pathfinding to move between valid destinations.
+- Avoid NPC collisions and crowding.
+- Avoid NPCs walking aimlessly.
+- Avoid repeated identical loops.
+- Use short, contextual animations.
+- NPCs should choose nearby appropriate facilities when possible.
+
+Performance:
+- Fully simulate nearby and visible NPCs.
+- Simplify distant NPC behavior.
+- Use low-frequency decision updates.
+- Do not run a heavy AI agent for every NPC.
+- Use deterministic rules and small state machines.
+- Ensure NPC activity remains coherent when the player is using the SOC interface.
+
+NPC social behavior:
+- Short greetings.
+- Brief conversations.
+- Shared breaks.
+- Reactions to major incidents.
+- Shift handover conversations.
+- Team celebrations or tension after important outcomes.
+- Relationships should evolve based on meaningful interactions, not random invisible points alone.
+
+Example coworkers:
+- A meticulous senior analyst who documents everything but works slowly.
+- A fast junior analyst who is energetic but sometimes overlooks context.
+- A calm incident responder who handles pressure well.
+- An IT engineer who is cooperative but overloaded.
+- A supervisor who values process and reliability.
+- A business stakeholder who is skeptical of interruptions.
+These are archetypes, not mandatory fixed characters. Build a coherent cast with distinct identities.
+
+======================================================================
+11. INTERACTIONS AND OBJECT SYSTEM
+======================================================================
+
+Use a reusable interaction framework.
+
+Every interactive object should define:
+- Unique ID.
+- Display name.
+- Interaction range.
+- Interaction prompt.
+- Allowed interaction actions.
+- Animation or state transition.
+- Time cost if applicable.
+- Need effects.
+- Audio feedback.
+- Preconditions.
+- Resulting world-state changes.
+
+Examples:
+
+Workstation:
+- Approach.
+- Sit down.
+- Enter SOC interface.
+- Review work.
+- Stand up.
+
+Coffee machine:
+- Make coffee.
+- Wait for preparation.
+- Take cup.
+- Drink.
+- Update caffeine, thirst, bladder, and time state.
+
+Water dispenser:
+- Fill bottle or drink.
+- Update thirst and bladder.
+
+Pantry:
+- Choose snack or meal.
+- Eat.
+- Optional short conversation.
+- Update hunger, mood, and time.
+
+Rest area:
+- Sit.
+- Take a short break.
+- Restore some focus and reduce stress.
+- Longer rest may restore energy but consume shift time.
+
+Restroom:
+- Enter.
+- Use a short fade/closed-door interaction.
+- Exit.
+- Restore bladder comfort.
+No explicit bodily depiction.
+
+Meeting room:
+- Attend scheduled meetings.
+- Review briefings.
+- Participate in incident coordination.
+
+Whiteboard:
+- Review current incident summary.
+- Review team objectives.
+- View project status.
+
+Doors:
+- Open/close where appropriate.
+- Respect access restrictions.
+- Provide clear locked/access-denied feedback.
+
+Avoid decorative objects that look interactive but do nothing. Either make them meaningfully interactive or clearly decorative.
+
+======================================================================
+12. WORKSTATION-BASED SOC EXPERIENCE
+======================================================================
+
+The main SOC interface must be accessed through a physical in-world computer.
+
+Required interaction flow:
+1. Player walks to an available or assigned workstation.
+2. An interaction prompt appears.
+3. Player selects interact.
+4. Character performs sit-down animation.
+5. Camera transitions to the workstation view.
+6. The NIGHTWATCH SOC interface becomes active.
+7. Player performs security operations.
+8. Player can exit the SOC interface.
+9. Character stands up and returns to the 3D office.
+
+Workstation details:
+- Desk and chair.
+- Monitor or monitors.
+- Keyboard and mouse.
+- Optional desk phone.
+- Desk objects.
+- Character-specific workstation identity.
+- Visual monitor glow.
+- Screen content changes based on SOC mode.
+
+When the player is at the workstation:
+- Keep SOC UI readable and efficient.
+- Show current shift, time, player status, alerts, incidents, and communications.
+- Allow quick access to key workflows.
+- Provide clear notifications for urgent events.
+- Do not overwhelm the player with decorative windows.
+
+When the player leaves:
+- The SOC world continues according to simulation rules.
+- NPC analysts continue assigned duties.
+- New alerts may arrive.
+- Incident deadlines may progress.
+- The player can receive notifications from colleagues.
+- The player may return to the desk to investigate or coordinate.
+
+If an urgent incident occurs while away:
+- Use an appropriate office notification, phone, colleague approach, or audible alert.
+- Do not force an immediate interruption for every alert.
+- Distinguish critical events from routine notifications.
+
+The SOC interface must not be a disconnected minigame. It is the player's actual workplace tool.
+
+======================================================================
+13. SOC INTERFACE AND NAVIGATION
+======================================================================
+
+Professional NIGHTWATCH SOC UI, designed as a fictional enterprise security platform.
+
+Main sections:
+- Overview.
+- Alerts.
+- Incidents.
+- Investigations.
+- Asset Inventory.
+- Threat Hunting.
+- Forensics.
+- Detection Rules.
+- Threat Intelligence.
+- Cases and Reports.
+- Team.
+- Projects.
+- Calendar and Shifts.
+- Company.
+- Career.
+- Settings.
+
+Design:
+- Dark professional interface.
+- Crisp readable typography.
+- Clear severity labels.
+- Strong information hierarchy.
+- Search and filtering.
+- Contextual tooltips.
+- Keyboard shortcuts where useful.
+- Accessible contrast.
+- Avoid clutter and excessive animation.
+- UI must remain responsive at desktop resolutions.
+
+The interface should resemble a plausible professional tool, but must be an original design and not a direct copy of proprietary products.
+
+======================================================================
+14. FICTIONAL ENTERPRISE: ASTERION TECHNOLOGIES
+======================================================================
+
+Build a believable enterprise with:
+- Headquarters.
+- Regional offices.
+- Departments.
+- Business units.
+- Remote employees.
+- Endpoints.
+- Servers.
+- Internal applications.
+- Cloud workloads.
+- Databases.
+- Identity systems.
+- Email and collaboration services.
+- Network segments.
+- Vendors.
+- Backups.
+- Security tools.
+- Business-critical services.
+
+Every asset should have structured metadata:
+- Unique ID.
+- Hostname/service name.
+- Asset type.
+- Owner.
+- Department.
+- Location.
+- Environment.
+- Criticality.
+- Data sensitivity.
+- Exposure classification.
+- Operating status.
+- Fictional configuration risks.
+- Security controls.
+- Dependencies.
+- Last-seen activity.
+- Current risk state.
+
+Represent relationships between assets. A business service may depend on an identity provider, database, cloud service, network segment, and third-party vendor.
+
+Company growth introduces new assets, dependencies, employees, risks, and operational challenges.
+
+======================================================================
+15. EVENT AND TELEMETRY SIMULATION
+======================================================================
+
+All telemetry must be fictional and generated locally inside the game.
+
+Possible telemetry:
+- Authentication events.
+- Endpoint security events.
+- Email security events.
+- DNS and network metadata.
+- Cloud audit events.
+- Application logs.
+- Identity and access events.
+- Firewall/proxy summaries.
+- Data access events.
+- Backup and recovery events.
+
+Each event should include:
+- Timestamp.
+- Source.
+- Event category.
+- Asset/user reference.
+- Description.
+- Relevant metadata.
+- Correlation ID.
+- Related events.
+- Confidence or reliability where relevant.
+
+Generate a mixture of:
+- Benign activity.
+- Misconfigurations.
+- Policy violations.
+- Suspicious but explainable behavior.
+- Confirmed incidents.
+- False positives.
+- Ambiguous or incomplete evidence.
+- Multi-stage incident narratives.
+
+Do not make every event malicious. Realistic triage requires noise and uncertainty.
+
+The event generator must be state-aware and scenario-aware, not merely random text.
+
+======================================================================
+16. ALERT LIFECYCLE
+======================================================================
+
+Implement:
+1. Alert generation.
+2. Queue entry.
+3. Initial review.
+4. Severity and priority triage.
+5. Evidence gathering.
+6. Classification.
+7. Close, monitor, or escalate.
+8. Correlation with related alerts.
+9. Investigation documentation.
+10. Response when justified.
+11. Resolution or handover.
+12. Lessons learned and follow-up.
+
+Alert states:
+- New.
+- In progress.
+- Escalated.
+- Monitoring.
+- Closed.
+- Reopened.
+
+Alert fields:
+- Severity.
+- Confidence.
+- Business impact.
+- Asset criticality.
+- Source.
+- Detection rationale.
+- Related alerts.
+- Analyst notes.
+- Evidence.
+- Timeline.
+- Owner.
+- SLA/response target where appropriate.
+
+Reward sound judgment, not simply speed.
+
+======================================================================
+17. INVESTIGATION SYSTEM
+======================================================================
+
+Investigations must be evidence-driven.
+
+Provide fictional tools and views:
+- Event timeline.
+- User activity.
+- Asset activity.
+- Authentication history.
+- Endpoint event summaries.
+- Network metadata.
+- Email metadata.
+- Cloud audit history.
+- Related alerts.
+- Asset relationships.
+- Historical baselines.
+- Case notes.
+- Evidence collection.
+
+Players form and test hypotheses.
+
+Example questions:
+- Is the activity normal for this user?
+- Is the asset expected to contact this service?
+- Did the event occur at an unusual time?
+- Are there related events elsewhere?
+- Is there a plausible business explanation?
+- Is the evidence sufficient to escalate?
+- What additional evidence would reduce uncertainty?
+
+Allow incomplete information and uncertainty. Monitoring, escalation, and additional investigation can all be reasonable choices.
+
+======================================================================
+18. DEFENSIVE INCIDENT RESPONSE
+======================================================================
+
+All response actions are safe fictional state changes.
+
+Possible actions:
+- Isolate a simulated endpoint.
+- Suspend a simulated account.
+- Revoke simulated sessions.
+- Block a fictional indicator inside the game.
+- Quarantine a simulated email.
+- Increase monitoring.
+- Preserve evidence.
+- Request IT support.
+- Notify a business owner.
+- Escalate to incident response.
+- Initiate simulated recovery.
+- Document containment.
+
+Show expected benefit, business impact, operational cost, reversibility, authorization requirements, and side effects.
+
+Include:
+- Containment.
+- Eradication as an abstract game workflow.
+- Recovery.
+- Validation.
+- Communication.
+- Post-incident review.
+
+Do not reward reckless containment without considering evidence and business impact.
+
+======================================================================
+19. SCENARIO LIBRARY
+======================================================================
+
+Build authored and procedural defensive scenarios.
+
+Themes:
+- Suspicious account activity.
+- Unusual authentication.
+- Misconfigured access.
+- Endpoint malware alert simulation.
+- Suspicious email report.
+- Data access anomaly.
+- Unusual cloud activity.
+- Unauthorized software detection.
+- Insider-risk investigation.
+- Lost device.
+- Third-party service incident.
+- Vulnerability exposure notification.
+- Backup failure during an incident.
+- Detection rule regression.
+- Excessive false-positive volume.
+- Business-critical service disruption.
+- Possible data exposure.
+- Security policy exception.
+- Multi-department incident coordination.
+
+Each scenario defines:
+- Background.
+- Initial event.
+- Hidden scenario state.
+- Available evidence.
+- Possible hypotheses.
+- Decision points.
+- Response options.
+- Stakeholders.
+- Time pressure.
+- Short-term consequences.
+- Long-term consequences.
+- Debrief and learning objectives.
+
+Vary context and evidence so players cannot solve everything by memorizing a fixed sequence.
+
+======================================================================
+20. THREAT HUNTING, FORENSICS, DETECTION, AND INTELLIGENCE
+======================================================================
+
+Threat hunting:
+- Operates only on fictional game telemetry.
+- Search and filtering.
+- Time-range selection.
+- Field selection.
+- Basic query builder.
+- Saved hunts.
+- Hypothesis tracking.
+- Finding documentation.
+- Conversion of findings into cases or detection improvements.
+
+Digital forensics:
+- Fictional evidence bundles.
+- File metadata records.
+- Timeline records.
+- User activity records.
+- Email metadata.
+- Cloud audit records.
+- Abstracted memory-analysis summaries.
+- Chain-of-custody records.
+- Evidence integrity and confidence.
+
+Detection engineering:
+- Detection catalog.
+- Rule descriptions.
+- Severity/confidence.
+- Required telemetry.
+- Test cases.
+- False-positive/false-negative trade-offs.
+- Coverage mapping.
+- Rule performance over time.
+- Review and deployment workflow.
+
+Threat intelligence:
+- Fictional intelligence reports.
+- Indicator records.
+- Confidence.
+- Source reliability.
+- Relevance to company assets.
+- Expiration/review dates.
+- Related incidents.
+- Defensive recommendations.
+
+Do not connect to real endpoints, networks, or external data sources. Do not implement real exploitation, malware execution, credential theft, or attack tooling.
+
+======================================================================
+21. CAREER PROGRESSION
+======================================================================
+
+The player begins as a trainee or junior SOC analyst and advances based on demonstrated competence, judgment, communication, reliability, collaboration, and organizational impact.
+
+Possible stages:
+1. SOC Intern / Trainee.
+2. Junior SOC Analyst.
+3. SOC Analyst.
+4. Senior SOC Analyst.
+5. Incident Response Specialist or Lead.
+6. Specialist / Detection Engineer / DFIR / Threat Hunter.
+7. SOC Team Lead.
+8. SOC Manager.
+9. Head of Security Operations.
+10. Director of Cybersecurity.
+
+Allow lateral movement and specialization.
+
+Specializations:
+- SOC Operations.
+- Incident Response.
+- Threat Hunting.
+- Digital Forensics and Incident Response.
+- Threat Intelligence.
+- Detection Engineering.
+- Security Engineering.
+- Identity and Access Security.
+- Cloud Security Operations.
+- Vulnerability Management.
+- Governance, Risk, and Compliance.
+- Security Management.
+
+Each path should unlock distinct duties, tools, cases, and opportunities. No specialization should dominate every other path.
+
+Career systems:
+- Performance reviews.
+- Promotions.
+- New responsibilities.
+- Mentorship.
+- Optional in-game certifications.
+- Internal transfers.
+- Reputation.
+- Difficult evaluations.
+- Recovery from mistakes through sustained improvement.
+
+======================================================================
+22. TEAM MANAGEMENT AND NPC CAREERS
+======================================================================
+
+At senior levels, allow:
+- Assigning investigations.
+- Distributing workload.
+- Reviewing work quality.
+- Mentoring analysts.
+- Approving escalations.
+- Coordinating handovers.
+- Resolving team conflicts.
+- Planning staffing and coverage.
+- Managing fatigue and morale.
+- Hiring or recommending staff where appropriate.
+
+Team members have strengths, weaknesses, availability, workload, and growth paths.
+
+Delegation must involve trade-offs. Do not make the highest-stat NPC automatically correct for every assignment.
+
+NPCs may:
+- Improve skills.
+- Earn promotions.
+- Change roles.
+- Become unavailable.
+- Experience workload stress.
+- Build relationships.
+- Leave the company through understandable narrative events.
+- Return in later story contexts where appropriate.
+
+Do not make the team a disposable stat spreadsheet. Preserve their identities and histories.
+
+======================================================================
+23. LONG-TERM PROJECTS AND ENTERPRISE MANAGEMENT
+======================================================================
+
+Introduce projects that take in-game weeks or months:
+- Improve endpoint telemetry coverage.
+- Standardize incident response.
+- Reduce alert noise.
+- Improve identity monitoring.
+- Create an incident knowledge base.
+- Strengthen backup readiness.
+- Improve cloud visibility.
+- Establish security awareness.
+- Create a threat hunting cadence.
+- Improve vendor oversight.
+
+Projects require:
+- Planning.
+- Resources.
+- Stakeholder coordination.
+- Team time.
+- Milestones.
+- Risks.
+- Measurable outcomes.
+
+Enterprise changes:
+- New offices.
+- Acquisitions.
+- Cloud migrations.
+- New products.
+- Hiring.
+- New vendors.
+- Remote work expansion.
+- Legacy system replacement.
+- New critical applications.
+
+Budget decisions:
+- Tooling.
+- Staffing.
+- Training.
+- Infrastructure.
+- Monitoring coverage.
+- Incident readiness.
+- External support.
+
+Budget must create real trade-offs, not a trivial currency grind.
+
+======================================================================
+24. ORGANIZATIONAL RELATIONSHIPS AND REPUTATION
+======================================================================
+
+Track trust and reputation with:
+- SOC colleagues.
+- IT operations.
+- Engineering.
+- Business unit leaders.
+- Legal and compliance.
+- Executive leadership.
+
+Technically correct decisions can still create friction if communication is poor or business impact is ignored.
+
+Choices influence:
+- Promotion eligibility.
+- Access to responsibilities.
+- Team trust.
+- Project sponsorship.
+- Budget approvals.
+- Stakeholder cooperation.
+- Security maturity.
+- Future scenario availability.
+
+Make consequences understandable and fair.
+
+======================================================================
+25. SUBTLE HORROR AND NIGHT ATMOSPHERE
+======================================================================
+
+The horror is atmospheric, psychological, and environmental. NIGHTWATCH is not primarily a combat game and should not become a monster-fighting survival horror title.
+
+Day atmosphere:
+- Brighter office lighting.
+- More staff.
+- Normal conversations.
+- Printer, keyboard, and office sounds.
+- Busy pantry.
+- Exterior daylight.
+
+Evening atmosphere:
+- Fewer people.
+- Warm pockets of light.
+- Windows darkening.
+- More quiet spaces.
+- Staff gradually leaving.
+
+Night atmosphere:
+- Some office lights switched off.
+- Long empty corridors.
+- CRT monitor glow.
+- Rain against windows.
+- HVAC hum.
+- Distant elevator sounds.
+- Occasional printer or door sounds.
+- Fewer coworkers.
+- Quiet pantry.
+- Dark windows reflecting interior lights.
+- More noticeable character fatigue.
+- Isolated pools of light and deep shadows.
+
+Weather:
+- Clear night.
+- Rain.
+- Heavy rain.
+- Thunderstorm as an occasional ambience.
+- Morning transition.
+Weather should affect ambience and visuals, not become a survival hazard.
+
+Environmental events:
+- A light flickers.
+- An elevator moves.
+- A printer activates.
+- A door closes in another room.
+- A phone rings.
+- A workstation emits a notification.
+- A motion light activates in a corridor.
+- A distant maintenance sound occurs.
+- A window briefly reflects something ambiguous.
+These events should be rare, restrained, and context-aware.
+
+Optional mystery narrative:
+- Some players may encounter an optional mystery thread.
+- It should be possible to interpret events as ordinary building behavior, fatigue, or an unresolved mystery.
+- Do not force supernatural explanations.
+- Do not make every shift contain a scare.
+- Avoid cheap repeated jumpscares.
+- Do not make the player helpless in every event.
+- Maintain the core career/SOC gameplay.
+
+Atmospheric horror should arise from:
+- Isolation.
+- Fatigue.
+- Uncertainty.
+- Environmental sound.
+- Lighting.
+- Empty architecture.
+- Narrative ambiguity.
+
+Provide accessibility settings to reduce flicker, camera shake, visual noise, or unsettling audio.
+
+======================================================================
+26. AUDIO DESIGN
+======================================================================
+
+Use layered, contextual audio.
+
+Office ambience:
+- HVAC.
+- Computer fans.
+- Keyboard typing.
+- Mouse clicks.
+- Printer.
+- Distant conversations.
+- Footsteps.
+- Doors.
+- Elevator.
+- Coffee machine.
+- Water dispenser.
+- Rain.
+- Wind outside.
+
+Character sounds:
+- Footsteps appropriate to floor material.
+- Chair movement.
+- Typing.
+- Cup handling.
+- Drinking.
+- Eating.
+- Yawning.
+- Stretching.
+- Short reactions.
+
+SOC sounds:
+- Restrained alert notifications.
+- Incoming message.
+- Incident escalation.
+- Workstation interaction.
+- Soft UI feedback.
+
+Night audio:
+- Lower general activity.
+- More audible HVAC and computer fans.
+- Distant isolated sounds.
+- Rain.
+- Occasional building noises.
+
+Audio rules:
+- Avoid constant loud alarms.
+- Critical alerts must be distinguishable.
+- Provide independent volume controls.
+- Include mute controls.
+- Avoid copyrighted music or sound recordings.
+- Use original or properly licensed assets.
+
+======================================================================
+27. STORY AND COMMUNICATION
+======================================================================
+
+Story emerges through:
+- Internal chat.
+- Emails.
+- Shift handovers.
+- Incident bridges.
+- Project meetings.
+- One-on-one conversations.
+- Stakeholder requests.
+- Performance reviews.
+- Post-incident reviews.
+- Organizational announcements.
+
+NPCs remember meaningful interactions and events.
+
+Dialogue should be concise, natural, and workplace-grounded. Avoid endless text walls.
+
+Player responses may affect:
+- Trust.
+- Cooperation.
+- Team morale.
+- Stakeholder confidence.
+- Project approvals.
+- Future opportunities.
+
+Use a mixture of authored scenes, state-based dialogue, and small choices.
+
+Optional local AI:
+- Not required for core gameplay.
+- Must be disabled by default unless explicitly configured.
+- Must not transmit data remotely.
+- Must have resource limits and graceful fallback.
+- Must not modify core simulation state without deterministic validation.
+- Authored and rule-based content must remain fully functional without it.
+
+======================================================================
+28. REPORTING AND DOCUMENTATION
+======================================================================
+
+Provide:
+- Alert notes.
+- Investigation records.
+- Incident reports.
+- Executive summaries.
+- Shift handover notes.
+- Post-incident reviews.
+- Detection change records.
+- Threat hunting reports.
+- Project status reports.
+
+Reports must reflect actual player findings and decisions.
+
+Communication quality matters at higher career levels. A technically correct but unclear report may be less effective for non-technical stakeholders.
+
+======================================================================
+29. PERFORMANCE, QUALITY, AND PLAYER FEEDBACK
+======================================================================
+
+Track multiple dimensions:
+- Investigation quality.
+- Evidence handling.
+- Triage judgment.
+- Response appropriateness.
+- Documentation.
+- Communication.
+- Collaboration.
+- Time management.
+- Detection improvement.
+- Business impact awareness.
+- Team development.
+- Project delivery.
+
+Do not collapse everything into one XP number.
+
+Feedback should explain:
+- What was done well.
+- What could improve.
+- Which evidence supported the outcome.
+- Which risks were overlooked.
+- How decisions affected the organization.
+
+Do not punish reasonable decisions made under uncertainty. Evaluate based on information available at the time.
+
+======================================================================
+30. DIFFICULTY AND PACING
+======================================================================
+
+Difficulty:
+- Guided.
+- Standard.
+- Advanced.
+- Hardcore.
+
+Adjust:
+- Evidence completeness.
+- Alert volume.
+- Time pressure.
+- Scenario complexity.
+- Resource constraints.
+- NPC support.
+- Consequence severity.
+- Contextual guidance.
+
+Do not use alert spam as the primary difficulty mechanic.
+
+Long-term pacing:
+- First session: explore office, learn movement and workstation, complete a guided investigation.
+- First few hours: understand routine, needs, alert triage, evidence, and incident handling.
+- Early career: build confidence and relationships.
+- Mid-career: handle complex incidents, specialize, and improve security processes.
+- Senior career: lead people, projects, and incident coordination.
+- Executive career: shape strategy, budgets, and enterprise security maturity.
+
+Introduce new meaningful decisions throughout the career. Do not stretch playtime through repetitive filler.
+
+======================================================================
+31. PERSISTENT WORLD AND CONSEQUENCES
+======================================================================
+
+The company remembers player decisions.
+
+Examples:
+- An account left under monitoring may generate later events.
+- A containment action may disrupt a department.
+- A well-handled incident improves stakeholder trust.
+- A poor handover delays a later investigation.
+- A completed security project reduces future alert noise or improves evidence quality.
+- Vendor choices affect risk.
+- Staffing decisions affect capacity.
+- Detection improvements alter future alert generation.
+- An acquisition introduces legacy assets and dependencies.
+- Repeated overtime may affect player fatigue and team morale.
+- A colleague mentored by the player may later become a senior analyst.
+- Office facilities and staffing may change after company growth.
+
+Consequences must be traceable through a history or activity log. Avoid arbitrary hidden punishment.
+
+======================================================================
+32. SAVE SYSTEM AND REPLAYABILITY
+======================================================================
+
+Implement:
+- Multiple save slots.
+- Autosave.
+- Manual save.
+- Save metadata and timestamps.
+- Versioned save schema.
+- Migrations.
+- Export and import.
+- Delete with confirmation.
+- Recovery from invalid data where possible.
+
+A new career can vary:
+- Procedural seed.
+- Company configuration.
+- Starting team.
+- Initial security maturity.
+- Specialization opportunities.
+- Scenario ordering.
+- NPC traits and schedules.
+- Initial office conditions.
+
+Replayability should come from meaningful differences, not just randomized names.
+
+======================================================================
+33. ACCESSIBILITY AND QUALITY OF LIFE
+======================================================================
+
+Include:
+- Remappable or configurable key bindings where practical.
+- Keyboard navigation in SOC UI.
+- Adjustable UI text size.
+- Clear focus states.
+- Tooltips and glossary.
+- Searchable help.
+- Pause at any time outside explicitly authored scenes.
+- Adjustable simulation speed.
+- Clear confirmation for high-impact decisions.
+- Notification controls.
+- Reduced motion.
+- Reduced flicker.
+- Reduced grain/pixel effects.
+- Audio sliders.
+- Camera shake toggle.
+- Clear error messages.
+- Tutorial replay.
+- Optional need reminders.
+- Optional simplified needs mode.
+
+Do not sacrifice readability for retro aesthetics.
+
+======================================================================
+34. CONTENT AND SIMULATION ARCHITECTURE
+======================================================================
+
+Keep content data-driven and modular.
+
+Use definitions for:
+- Rooms.
+- Cameras and camera zones.
+- Interactive objects.
+- Character animation states.
+- NPCs.
+- NPC schedules.
+- NPC behaviors.
+- Needs.
+- Consumables.
+- Assets.
+- Departments.
+- Events.
+- Alerts.
+- Incidents.
+- Scenarios.
+- Evidence.
+- Detection rules.
+- Projects.
+- Career milestones.
+- Dialogue.
+- Calendar events.
+- Weather.
+- Ambient audio.
+- Office events.
+
+Separate authored content from simulation mechanics.
+
+Validate content schemas during development. Invalid data should fail tests rather than cause runtime errors.
+
+Build reusable scenario templates and coherent variation systems.
+
+======================================================================
+35. TESTING AND RELIABILITY
+======================================================================
+
+Unit and integration tests:
+- Simulation clock.
+- Pause and time scaling.
+- Needs progression.
+- Rest and consumable effects.
+- NPC schedule.
+- NPC behavior transitions.
+- Navigation destination validity.
+- Interaction range and preconditions.
+- Workstation enter/exit.
+- Office/SOC clock synchronization.
+- Event generation.
+- Deterministic seeds.
+- Alert lifecycle.
+- Incident correlation.
+- Investigation state.
+- Response actions.
+- Asset dependencies.
+- Career progression.
+- NPC persistence.
+- Project progression.
+- Save/load.
+- Save migration.
+- Export/import.
+- Long-running world consistency.
+
+End-to-end tests:
+- Start new career.
+- Enter office.
+- Move character.
+- Interact with workstation.
+- Open SOC interface.
+- Complete first guided investigation.
+- Exit workstation.
+- Visit pantry.
+- Drink water or make coffee.
+- Use restroom interaction.
+- Observe one autonomous NPC behavior.
+- Complete shift handover.
+- Save and reload.
+- Confirm office, NPC, needs, and SOC state persist.
+
+Performance tests:
+- Several NPCs active in office.
+- Many repeated props.
+- Long session.
+- Large event history.
+- Multiple save/load cycles.
+- 1080p rendering on target hardware where available.
+
+The game must not silently lose progress or become unstable after long sessions.
+
+======================================================================
+36. DEVELOPMENT PHASES
+======================================================================
+
+Build incrementally. Each phase must be playable, tested, and documented before moving on.
+
+PHASE 1 — 3D OFFICE VERTICAL SLICE
+This is the first priority. Prove the physical office experience before building the entire game.
+
+Implement:
+- React + TypeScript + Vite project.
+- Three.js / React Three Fiber integration.
+- Original NIGHTWATCH visual identity.
+- One small low-poly office floor.
+- One SOC room.
+- One desk and working workstation.
+- One pantry corner with coffee machine and water dispenser.
+- One corridor and restroom door interaction.
+- Elevated three-quarter fixed/semi-fixed camera.
+- Keyboard movement.
+- Collision boundaries.
+- Character idle and walk animation.
+- Contextual interaction prompts.
+- Sit-down and stand-up interactions.
+- Workstation view transition.
+- Basic day/night lighting.
+- Basic ambient audio hooks.
+- One autonomous NPC with a simple schedule.
+- Basic simulation clock.
+- Basic needs: energy, thirst, hunger, bladder, focus.
+- Basic IndexedDB persistence.
+- Graphics settings for quality and frame cap.
+
+Phase 1 acceptance:
+- App launches on Windows desktop in a modern browser.
+- Player can move around the office.
+- Camera presentation matches the intended PS1-inspired angle.
+- Character cannot walk through walls or desks.
+- Player can approach the desk and enter the SOC workstation.
+- Player can exit the workstation and return to the office.
+- Player can interact with coffee or water.
+- Needs update gradually.
+- One NPC can walk to a destination and perform an activity.
+- Day/night lighting visibly changes.
+- Save/load preserves basic state.
+- No external service required.
+- The scene performs acceptably at 1080p on the target hardware.
+
+PHASE 2 — SOC FOUNDATION
+Implement:
+- SOC dashboard.
+- Asset registry.
+- Event generator.
+- Live event feed.
+- Alert queue.
+- Guided investigation.
+- Alert lifecycle.
+- Investigation notes.
+- Basic incident creation.
+- SOC/office clock synchronization.
+- Tests.
+
+PHASE 3 — LIVING OFFICE
+Implement:
+- More rooms and interactive objects.
+- More character animations.
+- Coffee, food, water, restroom, and rest routines.
+- Better needs balancing.
+- Several autonomous NPCs.
+- NPC schedules and behavior.
+- Ambient audio layers.
+- Weather and exterior windows.
+- Shift arrival and departure.
+- Office activity variation by time of day.
+
+PHASE 4 — INCIDENT AND INVESTIGATION SYSTEM
+Implement:
+- Rich telemetry.
+- Evidence workspace.
+- Correlation.
+- Incident lifecycle.
+- Defensive response.
+- Business impact.
+- Timeline.
+- Reports.
+- More scenarios.
+
+PHASE 5 — CAREER AND STORY
+Implement:
+- Career progression.
+- Performance evaluations.
+- Persistent NPC identities.
+- Internal messages.
+- Shift calendar.
+- Handover.
+- Relationships.
+- Company state.
+- Promotions and specialization.
+
+PHASE 6 — LONG-TERM OPERATIONS
+Implement:
+- Team assignments.
+- Delegation.
+- Workload and morale.
+- Long-term projects.
+- Organizational changes.
+- Enterprise expansion.
+- Stakeholder relationships.
+- Budgets and resources.
+- Multi-week/month simulation.
+
+PHASE 7 — SPECIALIZATIONS
+Implement:
+- Threat hunting.
+- Digital forensics.
+- Detection engineering.
+- Threat intelligence.
+- Cloud security operations.
+- Vulnerability management.
+- GRC.
+- Specialist career paths.
+
+PHASE 8 — MANAGEMENT AND ENDGAME
+Implement:
+- SOC team leadership.
+- SOC management.
+- Security operations leadership.
+- Enterprise strategy.
+- Major incident governance.
+- New Game Plus.
+- Endless Operations.
+- Scenario library expansion.
+
+PHASE 9 — ATMOSPHERE, CONTENT, AND POLISH
+Implement:
+- More office areas.
+- More NPC stories.
+- Night atmosphere events.
+- Optional mystery thread.
+- More weather and ambient audio.
+- Accessibility.
+- Performance optimization.
+- Save migration validation.
+- Documentation.
+- Final QA.
+
+Do not attempt to build all phases in one pass. A stable vertical slice is more valuable than a huge unfinished prototype.
+
+======================================================================
+37. CODING AGENT WORKFLOW
+======================================================================
+
+Before editing:
+- Inspect the existing project directory.
+- Identify existing code, configuration, assets, and documentation.
+- Do not overwrite useful work without understanding it.
+- If the directory is empty, initialize the project.
+- If an existing application is present, explain major integration changes before restructuring.
+- Confirm the current runtime and available scripts.
+
+During development:
+- Work in small coherent steps.
+- Use typed interfaces.
+- Keep simulation separate from UI and rendering.
+- Avoid placeholder controls that do nothing.
+- Avoid fake features presented as complete.
+- Use fictional sample data.
+- Do not implement real-world scanning, exploitation, malware, credential theft, or live-target interaction.
+- Do not add mandatory external AI.
+- Do not silently remove features or data.
+- Test each meaningful change.
+- Keep performance in mind from the beginning.
+- Prefer simple reliable behavior over overengineered systems.
+
+After each phase:
+1. Run the application.
+2. Run tests.
+3. Fix errors.
+4. Verify the main user flow.
+5. Check performance and memory use where relevant.
+6. Update documentation.
+7. Summarize completed systems and remaining limitations.
+8. Recommend the next implementation step.
+
+Provide exact commands for installing dependencies and running the game.
+
+If a requirement is ambiguous, choose the simplest robust implementation that preserves the vision. Ask questions only when a decision materially affects architecture or user experience.
+
+======================================================================
+38. DEFINITION OF DONE
+======================================================================
+
+NIGHTWATCH is successful when:
+- It feels like a coherent PS1-inspired 3D office world.
+- The player physically moves around and interacts with the workplace.
+- The office has a believable daily rhythm.
+- NPCs have routines, needs, work, and relationships.
+- The player's needs affect comfort and performance without becoming tedious.
+- The workstation is the gateway to the main SOC gameplay.
+- The SOC simulation is deep, defensive, and evidence-driven.
+- Career progression creates new responsibilities.
+- Specializations offer distinct play styles.
+- Team management and long-term projects matter.
+- The company and its people persist and evolve.
+- The night atmosphere is memorable but does not overwhelm the core game.
+- Optional mystery elements remain optional.
+- The game runs locally on Windows desktop PC.
+- The game performs well on mid-range hardware.
+- Save data is reliable and portable.
+- The architecture is modular, tested, and maintainable.
+- The game supports long sessions without repetitive filler.
+- The game does not require internet or AI to play.
+
+======================================================================
+39. IMMEDIATE FIRST TASK
+======================================================================
+
+Start with PHASE 1 ONLY.
+
+First inspect the project directory and report what already exists. Then implement the 3D office vertical slice.
+
+Prioritize in this exact order:
+1. Desktop project setup and stable runtime.
+2. Low-poly PS1-inspired office scene.
+3. Elevated three-quarter camera.
+4. Character movement and collision.
+5. Desk/workstation interaction.
+6. Sit/stand and transition into a placeholder SOC screen.
+7. Pantry coffee/water interaction.
+8. Basic needs and simulation clock.
+9. One autonomous NPC.
+10. Day/night lighting.
+11. IndexedDB save/load.
+12. Tests and performance verification.
+
+Do not begin the entire SOC career simulation before the 3D office foundation is proven. Do not attempt every room, NPC, animation, or career system in Phase 1.
+
+However, design the architecture so the later SOC, career, NPC, needs, project, and company systems can be added without rewriting the foundation.
+
+When Phase 1 is complete, run it, test it, fix issues, and provide:
+- Exact run commands.
+- List of files/modules created.
+- Features implemented.
+- Tests executed and results.
+- Performance observations.
+- Known limitations.
+- The next recommended task.
+
+FINAL DESIGN PRINCIPLE:
+
+NIGHTWATCH MUST FEEL LIKE A REAL PERSON WORKING A REAL NIGHT SHIFT IN A LIVING OFFICE. THE PLAYER WALKS THROUGH THE BUILDING, TAKES CARE OF THEMSELVES, INTERACTS WITH COWORKERS, AND RETURNS TO THEIR COMPUTER TO PROTECT A FICTIONAL COMPANY. THE OFFICE IS THE PLAYER'S WORLD; THE SOC WORKSTATION IS THEIR PROFESSION; THEIR CAREER AND THE PEOPLE AROUND THEM MAKE THE WORLD MATTER.
+
+END OF MASTER PROMPT

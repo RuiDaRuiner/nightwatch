@@ -1,0 +1,81 @@
+import { useEffect, useMemo } from 'react';
+import { OfficeViewport } from './components/OfficeViewport';
+import { OfficeAudioEngine } from './game/audio/audioEngine';
+import { useNightwatchStore } from './game/store';
+import {
+  PauseModal,
+  SaveLoadModal,
+  SettingsModal,
+  ShiftRosterModal,
+  WhiteboardModal,
+} from './ui/Modals';
+import { OfficeHud } from './ui/OfficeHud';
+import { SocWorkstationOverlay } from './ui/SocWorkstationOverlay';
+import { TitleScreen } from './ui/TitleScreen';
+
+export default function App() {
+  const phase = useNightwatchStore((s) => s.phase);
+  const playMode = useNightwatchStore((s) => s.playMode);
+  const settings = useNightwatchStore((s) => s.settings);
+  const startNewCareer = useNightwatchStore((s) => s.startNewCareer);
+
+  const audioEngine = useMemo(() => new OfficeAudioEngine(settings.audio), []);
+
+  // Sync audio settings whenever updated
+  useEffect(() => {
+    audioEngine.applySettings(settings.audio);
+  }, [audioEngine, settings.audio]);
+
+  useEffect(() => {
+    return () => {
+      audioEngine.dispose();
+    };
+  }, [audioEngine]);
+
+  // Mirror state machine to document.body.dataset.state for deterministic QA
+  useEffect(() => {
+    document.body.dataset.state = phase;
+    document.body.dataset.mode = playMode;
+  }, [phase, playMode]);
+
+  // Support ?autostart=1 for automated inspection & instant desktop launch
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1' && useNightwatchStore.getState().phase === 'title') {
+      startNewCareer();
+    }
+  }, [startNewCareer]);
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#060910] select-none">
+      {/* Persistent isolated 3D WebGL Canvas */}
+      <OfficeViewport audioEngine={audioEngine} />
+
+      {/* Optional subtle CRT scanline texture */}
+      {settings.graphics.crtScanlines && (
+        <div
+          aria-hidden="true"
+          className="crt-scanlines pointer-events-none fixed inset-0 z-10 opacity-30"
+        />
+      )}
+
+      {/* Game Shell States */}
+      {phase === 'title' && <TitleScreen audioEngine={audioEngine} />}
+
+      {phase === 'playing' && playMode === 'office' && (
+        <OfficeHud audioEngine={audioEngine} />
+      )}
+
+      {phase === 'playing' && playMode === 'soc' && (
+        <SocWorkstationOverlay audioEngine={audioEngine} />
+      )}
+
+      {/* Modals */}
+      <PauseModal audioEngine={audioEngine} />
+      <SettingsModal audioEngine={audioEngine} />
+      <SaveLoadModal audioEngine={audioEngine} />
+      <WhiteboardModal />
+      <ShiftRosterModal />
+    </div>
+  );
+}
