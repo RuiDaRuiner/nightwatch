@@ -215,7 +215,12 @@ export interface AudioSettings {
   muted: boolean;
   masterVolume: number;
   ambienceVolume: number;
+  musicVolume: number;
   sfxVolume: number;
+  adaptiveAudioEnabled: boolean;
+  environmentalAudioEnabled: boolean;
+  paranormalEventsEnabled: boolean;
+  horrorIntensity: number;
 }
 
 export interface GameSettings {
@@ -239,8 +244,10 @@ export interface SaveSlotMetadata {
 }
 
 import type { AtmosphereState } from './atmosphere/types';
+import type { AudioMoodState } from './audio/audioDirector';
 import type { CareerState } from './career/types';
 import type { EndgameState } from './endgame/types';
+import type { EventDirectorState } from './events/types';
 import type { OperationsState } from './operations/types';
 import type { SocState } from './soc/types';
 import type { SpecializationsState } from './specializations/types';
@@ -384,7 +391,28 @@ export interface SaveGameV9 {
   settings: GameSettings;
 }
 
-export type SaveGame = SaveGameV9;
+export interface SaveGameV10 {
+  schemaVersion: 10;
+  slotId: string;
+  label: string;
+  savedAtIso: string;
+  seed: number;
+  clock: SimulationClock;
+  weather: WeatherState;
+  player: PlayerState;
+  npcs: NpcState[];
+  soc: SocState;
+  career: CareerState;
+  operations: OperationsState;
+  specializations: SpecializationsState;
+  endgame: EndgameState;
+  atmosphere: AtmosphereState;
+  events: EventDirectorState;
+  audioMood: AudioMoodState;
+  settings: GameSettings;
+}
+
+export type SaveGame = SaveGameV10;
 
 export interface DialogueChoice {
   id: string;

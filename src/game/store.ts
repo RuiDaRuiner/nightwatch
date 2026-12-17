@@ -1,9 +1,19 @@
 import { create } from 'zustand';
+import { AudioDirectorSnapshot, AudioMoodState, evaluateAudioDirector } from './audio/audioDirector';
 import { SoundEffectType } from './audio/audioEngine';
 import {
   INITIAL_PLAYER_SPAWN,
   getRoomForPosition,
 } from './content/officeLayout';
+import {
+  advanceEventChainForAction,
+  buildEventDirectorContext,
+  createInitialEventDirectorState,
+  normalizeEventDirectorState,
+  resolveDynamicEventChoice,
+  stepEventDirector,
+} from './events/eventDirector';
+import { AudioCueKind, EventDirectorState } from './events/types';
 import { ActivePrompt, findNearestInteraction } from './interactions/interactionSystem';
 import {
   advanceNeeds,
@@ -156,6 +166,7 @@ export type ModalKind =
   | 'whiteboard'
   | 'roster'
   | 'archive'
+  | 'journal'
   | 'manual';
 
 export interface NightwatchStore {
@@ -172,6 +183,9 @@ export interface NightwatchStore {
   specializations: SpecializationsState;
   endgame: EndgameState;
   atmosphere: AtmosphereState;
+  events: EventDirectorState;
+  audioSnapshot: AudioDirectorSnapshot;
+  pendingAudioCue: AudioCueKind | null;
   settings: GameSettings;
   activePrompt: ActivePrompt | null;
   activeDialogue: ActiveDialogue | null;
@@ -269,6 +283,10 @@ export interface NightwatchStore {
   // Phase 9 Atmosphere & Mystery Actions
   toggleOptionalMystery: (enabled: boolean) => void;
 
+  // Phase 10 Dynamic Event Director & Adaptive Audio Actions
+  resolveEventChoice: (instanceId: string, choiceId: string) => void;
+  consumePendingAudioCue: () => void;
+
   updateSettings: (updater: (prev: GameSettings) => GameSettings) => void;
   buildSaveSnapshot: (slotId: string, label: string) => SaveGame;
   applyLoadedSave: (save: SaveGame) => void;
@@ -293,6 +311,81 @@ function createInitialPlayer(name = 'Alex Mercer'): PlayerState {
 
 let bannerSeq = 1;
 
+function computeAudioSnapshotForParts(input: {
+  phase: GamePhase;
+  playMode: PlayMode;
+  totalMinutes: number;
+  playerRoom: PlayerState['currentRoom'];
+  weather: WeatherState;
+  npcs: NpcState[];
+  soc: SocState;
+  events: EventDirectorState;
+  settings: GameSettings;
+  dialogueOpen: boolean;
+  hasWarningBanner: boolean;
+  previousMood?: AudioMoodState;
+}): AudioDirectorSnapshot {
+  return evaluateAudioDirector({
+    phase: input.phase,
+    playMode: input.playMode,
+    totalMinutes: input.totalMinutes,
+    playerRoom: input.playerRoom,
+    weather: input.weather,
+    npcs: input.npcs,
+    soc: input.soc,
+    events: input.events,
+    settings: input.settings.audio,
+    dialogueOpen: input.dialogueOpen,
+    hasWarningBanner: input.hasWarningBanner,
+    previousMood: input.previousMood,
+  });
+}
+
+function advanceObjectOrRoomChains(
+  events: EventDirectorState,
+  tokens: string[],
+  input: {
+    clock: SimulationClock;
+    weather: WeatherState;
+    npcs: NpcState[];
+    operations: OperationsState;
+    playerNeeds: PlayerState['needs'];
+    playerRoom: PlayerState['currentRoom'];
+    soc: SocState;
+    career: CareerState;
+    settings: GameSettings;
+    seed: number;
+  },
+): { events: EventDirectorState; advancedTitle?: string; advancedProgress?: number } {
+  const ctx = buildEventDirectorContext({
+    day: input.clock.day,
+    minuteOfDay: input.clock.minuteOfDay,
+    totalMinutes: input.clock.totalMinutes,
+    weatherCondition: input.weather.condition,
+    npcs: input.npcs,
+    operations: input.operations,
+    playerNeeds: input.playerNeeds,
+    playerRoom: input.playerRoom,
+    soc: input.soc,
+    career: input.career,
+    paranormalEventsEnabled: input.settings.audio.paranormalEventsEnabled,
+    seed: input.seed,
+  });
+  let current = events;
+  let advancedTitle: string | undefined;
+  let advancedProgress: number | undefined;
+  for (const token of tokens) {
+    if (!token) continue;
+    const res = advanceEventChainForAction(current, token, ctx);
+    current = res.director;
+    if (res.advancedEvents.length > 0) {
+      advancedTitle = res.advancedEvents[0].title;
+      advancedProgress = res.advancedEvents[0].investigationProgress;
+    }
+  }
+  return { events: current, advancedTitle, advancedProgress };
+}
+
 function advanceTimeConsumingSystems(
   state: NightwatchStore,
   minutes: number,
@@ -305,6 +398,9 @@ function advanceTimeConsumingSystems(
   operations: OperationsState;
   endgame: EndgameState;
   atmosphere: AtmosphereState;
+  events: EventDirectorState;
+  newEventBanner?: string;
+  newEventAudioCue: AudioCueKind;
 } {
   const clock = advanceClock(state.clock, minutes);
   const weather = stepWeatherSimulation(
@@ -348,6 +444,22 @@ function advanceTimeConsumingSystems(
     clock.minuteOfDay,
     ts,
   );
+  const evtCtx = buildEventDirectorContext({
+    day: clock.day,
+    minuteOfDay: clock.minuteOfDay,
+    totalMinutes: clock.totalMinutes,
+    weatherCondition: weather.condition,
+    npcs: npcStep.npcs,
+    operations: opsStep.ops,
+    playerNeeds: state.player.needs,
+    playerRoom: state.player.currentRoom,
+    soc: endStep.soc,
+    career: opsStep.career,
+    paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+    seed: state.seed,
+  });
+  const evtStep = stepEventDirector(state.events, evtCtx);
+
   return {
     clock,
     weather,
@@ -357,24 +469,51 @@ function advanceTimeConsumingSystems(
     operations: opsStep.ops,
     endgame: endStep.endgame,
     atmosphere: atmStep.atmosphere,
+    events: evtStep.director,
+    newEventBanner: evtStep.newEventBanner,
+    newEventAudioCue: evtStep.newEventAudioCue,
   };
 }
+
+const initialSettings = loadPersistedSettings();
+const initialClock = createInitialClock();
+const initialWeather = createInitialWeatherState(1998);
+const initialPlayer = createInitialPlayer();
+const initialNpcs = createInitialNpcs();
+const initialSoc = createInitialSocState();
+const initialEvents = createInitialEventDirectorState();
+const initialAudioSnapshot = computeAudioSnapshotForParts({
+  phase: 'title',
+  playMode: 'office',
+  totalMinutes: initialClock.totalMinutes,
+  playerRoom: initialPlayer.currentRoom,
+  weather: initialWeather,
+  npcs: initialNpcs,
+  soc: initialSoc,
+  events: initialEvents,
+  settings: initialSettings,
+  dialogueOpen: false,
+  hasWarningBanner: false,
+});
 
 export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
   phase: 'title',
   playMode: 'office',
   seed: 1998,
-  clock: createInitialClock(),
-  weather: createInitialWeatherState(1998),
-  player: createInitialPlayer(),
-  npcs: createInitialNpcs(),
-  soc: createInitialSocState(),
+  clock: initialClock,
+  weather: initialWeather,
+  player: initialPlayer,
+  npcs: initialNpcs,
+  soc: initialSoc,
   career: createInitialCareerState(),
   operations: createInitialOperationsState(),
   specializations: createInitialSpecializationsState(),
   endgame: createInitialEndgameState(),
   atmosphere: createInitialAtmosphereState(),
-  settings: loadPersistedSettings(),
+  events: initialEvents,
+  audioSnapshot: initialAudioSnapshot,
+  pendingAudioCue: null,
+  settings: initialSettings,
   activePrompt: null,
   activeDialogue: null,
   transitionOverlayText: null,
@@ -385,22 +524,43 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
   startNewCareer: (playerName) => {
     const cleanName = playerName?.trim() || 'Alex Mercer';
     const seed = Math.floor(Date.now() % 100000);
+    const clock = createInitialClock();
+    const weather = createInitialWeatherState(seed);
     const player = createInitialPlayer(cleanName);
     const npcs = createInitialNpcs();
+    const soc = createInitialSocState();
+    const events = createInitialEventDirectorState();
+    const currentSettings = get().settings;
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: 'playing',
+      playMode: 'office',
+      totalMinutes: clock.totalMinutes,
+      playerRoom: player.currentRoom,
+      weather,
+      npcs,
+      soc,
+      events,
+      settings: currentSettings,
+      dialogueOpen: false,
+      hasWarningBanner: false,
+    });
     set({
       phase: 'playing',
       playMode: 'office',
       seed,
-      clock: createInitialClock(),
-      weather: createInitialWeatherState(seed),
+      clock,
+      weather,
       player,
       npcs,
-      soc: createInitialSocState(),
+      soc,
       career: createInitialCareerState(cleanName),
       operations: createInitialOperationsState(),
       specializations: createInitialSpecializationsState(),
       endgame: createInitialEndgameState(),
       atmosphere: createInitialAtmosphereState(),
+      events,
+      audioSnapshot,
+      pendingAudioCue: null,
       activePrompt: findNearestInteraction(player.position, npcs, null),
       activeDialogue: null,
       transitionOverlayText: null,
@@ -476,10 +636,40 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       ? completeNpcStoryBeat(state.atmosphere, choiceId.slice(6))
       : state.atmosphere;
 
+    const chainRes = advanceObjectOrRoomChains(state.events, [`talk:${dlg.npcId}`], {
+      clock: state.clock,
+      weather: state.weather,
+      npcs: updatedNpcs,
+      operations: state.operations,
+      playerNeeds: nextNeeds,
+      playerRoom: state.player.currentRoom,
+      soc: state.soc,
+      career: nextCareer,
+      settings: state.settings,
+      seed: state.seed,
+    });
+
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: state.phase,
+      playMode: state.playMode,
+      totalMinutes: state.clock.totalMinutes,
+      playerRoom: state.player.currentRoom,
+      weather: state.weather,
+      npcs: updatedNpcs,
+      soc: state.soc,
+      events: chainRes.events,
+      settings: state.settings,
+      dialogueOpen: true,
+      hasWarningBanner: state.feedbackBanner?.tone === 'warning',
+      previousMood: state.audioSnapshot.mood,
+    });
+
     set({
       npcs: updatedNpcs,
       career: nextCareer,
       atmosphere: nextAtmosphere,
+      events: chainRes.events,
+      audioSnapshot,
       player: {
         ...state.player,
         needs: nextNeeds,
@@ -515,21 +705,67 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
 
   syncLiveTransforms: (playerUpdate) => {
     set((state) => {
+      const nextRoom = getRoomForPosition(playerUpdate.position);
       const nextPlayer: PlayerState = {
         ...state.player,
         position: playerUpdate.position,
         facing: playerUpdate.facing,
         animState: playerUpdate.animState,
-        currentRoom: getRoomForPosition(playerUpdate.position),
+        currentRoom: nextRoom,
       };
       const activePrompt = findNearestInteraction(
         nextPlayer.position,
         state.npcs,
         nextPlayer.seatedAtId,
       );
+
+      let nextEvents = state.events;
+      let nextBanner = state.feedbackBanner;
+      if (nextRoom !== state.player.currentRoom) {
+        const chainRes = advanceObjectOrRoomChains(state.events, [`room:${nextRoom}`], {
+          clock: state.clock,
+          weather: state.weather,
+          npcs: state.npcs,
+          operations: state.operations,
+          playerNeeds: nextPlayer.needs,
+          playerRoom: nextRoom,
+          soc: state.soc,
+          career: state.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
+        nextEvents = chainRes.events;
+        if (chainRes.advancedTitle) {
+          nextBanner = {
+            id: bannerSeq++,
+            text: `Event Clue Updated: ${chainRes.advancedTitle} (${chainRes.advancedProgress ?? 50}%). Open Journal to review.`,
+            tone: 'info',
+            expiresAtMs: Date.now() + 4800,
+          };
+        }
+      }
+
+      const audioSnapshot = computeAudioSnapshotForParts({
+        phase: state.phase,
+        playMode: state.playMode,
+        totalMinutes: state.clock.totalMinutes,
+        playerRoom: nextRoom,
+        weather: state.weather,
+        npcs: state.npcs,
+        soc: state.soc,
+        events: nextEvents,
+        settings: state.settings,
+        dialogueOpen: Boolean(state.activeDialogue),
+        hasWarningBanner: nextBanner?.tone === 'warning',
+        previousMood: state.audioSnapshot.mood,
+      });
+
       return {
         player: nextPlayer,
         activePrompt,
+        events: nextEvents,
+        feedbackBanner: nextBanner,
+        audioSnapshot,
       };
     });
   },
@@ -601,6 +837,22 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       ts,
     );
 
+    const evtCtx = buildEventDirectorContext({
+      day: nextClock.day,
+      minuteOfDay: nextClock.minuteOfDay,
+      totalMinutes: nextClock.totalMinutes,
+      weatherCondition: nextWeather.condition,
+      npcs: npcStep.npcs,
+      operations: opsStep.ops,
+      playerNeeds: nextNeeds,
+      playerRoom: state.player.currentRoom,
+      soc: endStep.soc,
+      career: opsStep.career,
+      paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+      seed: state.seed,
+    });
+    const evtStep = stepEventDirector(state.events, evtCtx);
+
     const activePrompt = findNearestInteraction(
       state.player.position,
       npcStep.npcs,
@@ -628,6 +880,17 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
         text: `Endless Ops Wave #${endStep.endgame.endlessWaveCount}: ${endStep.generatedAlert.id} (${endStep.generatedAlert.assetId}).`,
         tone: 'warning',
         expiresAtMs: Date.now() + 5500,
+      };
+    } else if (evtStep.newEventBanner) {
+      const urgentCue =
+        evtStep.newEventAudioCue === 'alarm' ||
+        evtStep.newEventAudioCue === 'power_dip' ||
+        evtStep.newEventAudioCue === 'eerie_static';
+      nextBanner = {
+        id: bannerSeq++,
+        text: evtStep.newEventBanner,
+        tone: urgentCue ? 'warning' : 'info',
+        expiresAtMs: Date.now() + 6000,
       };
     } else if (opsStep.notifications.length > 0) {
       nextBanner = {
@@ -660,6 +923,21 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       };
     }
 
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: state.phase,
+      playMode: state.playMode,
+      totalMinutes: nextClock.totalMinutes,
+      playerRoom: state.player.currentRoom,
+      weather: nextWeather,
+      npcs: npcStep.npcs,
+      soc: endStep.soc,
+      events: evtStep.director,
+      settings: state.settings,
+      dialogueOpen: Boolean(state.activeDialogue),
+      hasWarningBanner: nextBanner?.tone === 'warning',
+      previousMood: state.audioSnapshot.mood,
+    });
+
     set({
       clock: nextClock,
       weather: nextWeather,
@@ -673,6 +951,12 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       operations: opsStep.ops,
       endgame: endStep.endgame,
       atmosphere: atmStep.atmosphere,
+      events: evtStep.director,
+      audioSnapshot,
+      pendingAudioCue:
+        evtStep.newEventAudioCue !== 'none'
+          ? evtStep.newEventAudioCue
+          : state.pendingAudioCue,
       activePrompt,
       feedbackBanner: nextBanner,
     });
@@ -713,20 +997,55 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
     const obj = prompt.objectDef;
     if (!obj) return {};
 
+    const objTokens = [
+      `interact:${obj.id}`,
+      obj.id !== obj.type ? `interact:${obj.type}` : '',
+      `room:${state.player.currentRoom}`,
+    ].filter(Boolean);
+
     switch (obj.type) {
       case 'workstation': {
         const usePos = obj.usePosition ?? state.player.position;
         const useFacing = obj.useFacing ?? Math.PI;
+        const nextRoom = getRoomForPosition(usePos);
+        const chainRes = advanceObjectOrRoomChains(state.events, ['soc_work', ...objTokens], {
+          clock: state.clock,
+          weather: state.weather,
+          npcs: state.npcs,
+          operations: state.operations,
+          playerNeeds: state.player.needs,
+          playerRoom: nextRoom,
+          soc: state.soc,
+          career: state.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
+        const audioSnapshot = computeAudioSnapshotForParts({
+          phase: state.phase,
+          playMode: 'soc',
+          totalMinutes: state.clock.totalMinutes,
+          playerRoom: nextRoom,
+          weather: state.weather,
+          npcs: state.npcs,
+          soc: state.soc,
+          events: chainRes.events,
+          settings: state.settings,
+          dialogueOpen: false,
+          hasWarningBanner: state.feedbackBanner?.tone === 'warning',
+          previousMood: state.audioSnapshot.mood,
+        });
         set({
           playMode: 'soc',
           activeDialogue: null,
+          events: chainRes.events,
+          audioSnapshot,
           player: {
             ...state.player,
             position: { ...usePos },
             facing: useFacing,
             animState: 'typing',
             seatedAtId: obj.id,
-            currentRoom: getRoomForPosition(usePos),
+            currentRoom: nextRoom,
           },
           activePrompt: {
             id: 'stand_up',
@@ -738,7 +1057,44 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       }
 
       case 'coffee_machine': {
-        const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
+        const coffeeOutageActive =
+          state.events.activeEffects.coffeeOutageUntilMin > state.clock.totalMinutes;
+        const adv = advanceTimeConsumingSystems(
+          state,
+          coffeeOutageActive ? 2 : obj.timeCostMinutes,
+        );
+        const chainRes = advanceObjectOrRoomChains(adv.events, objTokens, {
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          operations: adv.operations,
+          playerNeeds: state.player.needs,
+          playerRoom: state.player.currentRoom,
+          soc: adv.soc,
+          career: adv.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
+        if (coffeeOutageActive) {
+          set({
+            clock: adv.clock,
+            weather: adv.weather,
+            npcs: adv.npcs,
+            soc: adv.soc,
+            career: adv.career,
+            operations: adv.operations,
+            endgame: adv.endgame,
+            atmosphere: adv.atmosphere,
+            events: chainRes.events,
+            feedbackBanner: {
+              id: bannerSeq++,
+              text: 'Espresso brewer pressure fault active (code E-04). Check Event Journal to resolve or use the Herbal Tea Station.',
+              tone: 'warning',
+              expiresAtMs: Date.now() + 5000,
+            },
+          });
+          return { sound: 'hvac_rattle' };
+        }
         const nextNeeds = applyCoffeeEffect(
           state.player.needs,
           state.player.caffeineCoffeesToday,
@@ -746,7 +1102,16 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
         const overCaffeinated =
           state.player.needs.caffeine >= 70 || state.player.caffeineCoffeesToday >= 4;
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
+          atmosphere: adv.atmosphere,
+          events: chainRes.events,
+          pendingAudioCue: adv.newEventAudioCue !== 'none' ? adv.newEventAudioCue : state.pendingAudioCue,
           player: {
             ...state.player,
             needs: nextNeeds,
@@ -768,7 +1133,15 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applyTeaEffect(state.player.needs);
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
+          atmosphere: adv.atmosphere,
+          events: adv.events,
           player: {
             ...state.player,
             needs: nextNeeds,
@@ -787,7 +1160,15 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applyWaterEffect(state.player.needs);
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
+          atmosphere: adv.atmosphere,
+          events: adv.events,
           player: {
             ...state.player,
             needs: nextNeeds,
@@ -806,7 +1187,15 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applySnackEffect(state.player.needs);
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
+          atmosphere: adv.atmosphere,
+          events: adv.events,
           player: {
             ...state.player,
             needs: nextNeeds,
@@ -828,7 +1217,15 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
           const adv = advanceTimeConsumingSystems(cur, obj.timeCostMinutes);
           const nextNeeds = applyRestroomEffect(cur.player.needs);
           set({
-            ...adv,
+            clock: adv.clock,
+            weather: adv.weather,
+            npcs: adv.npcs,
+            soc: adv.soc,
+            career: adv.career,
+            operations: adv.operations,
+            endgame: adv.endgame,
+            atmosphere: adv.atmosphere,
+            events: adv.events,
             player: {
               ...cur.player,
               needs: nextNeeds,
@@ -855,7 +1252,15 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
             cur.player.caffeineCoffeesToday,
           );
           set({
-            ...adv,
+            clock: adv.clock,
+            weather: adv.weather,
+            npcs: adv.npcs,
+            soc: adv.soc,
+            career: adv.career,
+            operations: adv.operations,
+            endgame: adv.endgame,
+            atmosphere: adv.atmosphere,
+            events: adv.events,
             player: {
               ...cur.player,
               needs: nextNeeds,
@@ -879,16 +1284,48 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
 
       case 'supervisor_desk':
       case 'entrance_desk': {
-        set({ activeModal: 'roster' });
+        const chainRes = advanceObjectOrRoomChains(state.events, objTokens, {
+          clock: state.clock,
+          weather: state.weather,
+          npcs: state.npcs,
+          operations: state.operations,
+          playerNeeds: state.player.needs,
+          playerRoom: state.player.currentRoom,
+          soc: state.soc,
+          career: state.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
+        set({ activeModal: 'roster', events: chainRes.events });
         return { sound: obj.type === 'entrance_desk' ? 'door' : 'click' };
       }
 
       case 'meeting_table': {
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applySocialTalkEffect(state.player.needs, -4, 4);
+        const chainRes = advanceObjectOrRoomChains(adv.events, objTokens, {
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          operations: adv.operations,
+          playerNeeds: nextNeeds,
+          playerRoom: state.player.currentRoom,
+          soc: adv.soc,
+          career: adv.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
         const openCount = adv.soc.alerts.filter((a) => a.status !== 'Closed').length;
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
+          atmosphere: adv.atmosphere,
+          events: chainRes.events,
           player: { ...state.player, needs: nextNeeds },
           feedbackBanner: {
             id: bannerSeq++,
@@ -908,14 +1345,35 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
           adv.clock.day,
           formatClockTime(adv.clock.minuteOfDay),
         );
+        const chainRes = advanceObjectOrRoomChains(adv.events, objTokens, {
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          operations: adv.operations,
+          playerNeeds: state.player.needs,
+          playerRoom: state.player.currentRoom,
+          soc: adv.soc,
+          career: adv.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
           atmosphere: clueRes.atmosphere,
+          events: chainRes.events,
           feedbackBanner: {
             id: bannerSeq++,
-            text: clueRes.newlyDiscovered
-              ? `Server Vault Terminal: Backup healthy (19.4°C) · Found optional note ${clueRes.newlyDiscovered.code}.`
-              : 'Server Vault Terminal: Backup array & evidence ledger healthy (19.4°C, zero rack faults).',
+            text: chainRes.advancedTitle
+              ? `Server Vault Terminal inspected — Event clue updated: ${chainRes.advancedTitle}.`
+              : clueRes.newlyDiscovered
+                ? `Server Vault Terminal: Backup healthy (19.4°C) · Found optional note ${clueRes.newlyDiscovered.code}.`
+                : 'Server Vault Terminal: Backup array & evidence ledger healthy (19.4°C, zero rack faults).',
             tone: 'positive',
             expiresAtMs: Date.now() + 5000,
           },
@@ -931,11 +1389,30 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
           adv.clock.day,
           formatClockTime(adv.clock.minuteOfDay),
         );
+        const chainRes = advanceObjectOrRoomChains(adv.events, objTokens, {
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          operations: adv.operations,
+          playerNeeds: state.player.needs,
+          playerRoom: state.player.currentRoom,
+          soc: adv.soc,
+          career: adv.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
         const posture = adv.career.company.securityPosture;
         const confidence = adv.career.company.stakeholderConfidence;
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
           atmosphere: clueRes.atmosphere,
+          events: chainRes.events,
           feedbackBanner: {
             id: bannerSeq++,
             text: clueRes.newlyDiscovered
@@ -956,8 +1433,21 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
           state.clock.day,
           ts,
         );
+        const chainRes = advanceObjectOrRoomChains(state.events, objTokens, {
+          clock: state.clock,
+          weather: state.weather,
+          npcs: state.npcs,
+          operations: state.operations,
+          playerNeeds: state.player.needs,
+          playerRoom: state.player.currentRoom,
+          soc: state.soc,
+          career: state.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
         set({
           atmosphere: clueRes.atmosphere,
+          events: chainRes.events,
           activeModal: 'archive',
           feedbackBanner: clueRes.newlyDiscovered
             ? {
@@ -974,13 +1464,35 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       case 'window_view': {
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applySocialTalkEffect(state.player.needs, -4, 4);
+        const chainRes = advanceObjectOrRoomChains(adv.events, objTokens, {
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          operations: adv.operations,
+          playerNeeds: nextNeeds,
+          playerRoom: state.player.currentRoom,
+          soc: adv.soc,
+          career: adv.career,
+          settings: state.settings,
+          seed: state.seed,
+        });
         const label = formatWeatherLabel(adv.weather.condition, adv.clock.minuteOfDay);
         set({
-          ...adv,
+          clock: adv.clock,
+          weather: adv.weather,
+          npcs: adv.npcs,
+          soc: adv.soc,
+          career: adv.career,
+          operations: adv.operations,
+          endgame: adv.endgame,
+          atmosphere: adv.atmosphere,
+          events: chainRes.events,
           player: { ...state.player, needs: nextNeeds },
           feedbackBanner: {
             id: bannerSeq++,
-            text: `North Observation Glass: ${label} (${adv.weather.temperatureC}°C) over the city skyline.`,
+            text: chainRes.advancedTitle
+              ? `North Observation Glass: ${label} (${adv.weather.temperatureC}°C) — Clue logged for ${chainRes.advancedTitle}.`
+              : `North Observation Glass: ${label} (${adv.weather.temperatureC}°C) over the city skyline.`,
             tone: 'info',
             expiresAtMs: Date.now() + 4500,
           },
@@ -994,15 +1506,31 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
   standUpFromWorkstation: () => {
     const state = get();
     const standPos = { x: -5.6, z: -2.45 };
+    const nextRoom = getRoomForPosition(standPos);
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: state.phase,
+      playMode: 'office',
+      totalMinutes: state.clock.totalMinutes,
+      playerRoom: nextRoom,
+      weather: state.weather,
+      npcs: state.npcs,
+      soc: state.soc,
+      events: state.events,
+      settings: state.settings,
+      dialogueOpen: Boolean(state.activeDialogue),
+      hasWarningBanner: state.feedbackBanner?.tone === 'warning',
+      previousMood: state.audioSnapshot.mood,
+    });
     set({
       playMode: 'office',
+      audioSnapshot,
       player: {
         ...state.player,
         position: standPos,
         facing: 0,
         animState: 'idle',
         seatedAtId: null,
-        currentRoom: getRoomForPosition(standPos),
+        currentRoom: nextRoom,
       },
       activePrompt: findNearestInteraction(standPos, state.npcs, null),
     });
@@ -2073,22 +2601,42 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       highestRankTitle: getRankDef(state.career.rankId).title,
     });
     const seed = Math.floor(Date.now() % 100000);
+    const clock = createInitialClock();
+    const weather = createInitialWeatherState(seed);
     const player = createInitialPlayer(cleanName);
     const npcs = createInitialNpcs();
+    const soc = createInitialSocState();
+    const events = createInitialEventDirectorState();
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: 'playing',
+      playMode: 'office',
+      totalMinutes: clock.totalMinutes,
+      playerRoom: player.currentRoom,
+      weather,
+      npcs,
+      soc,
+      events,
+      settings: state.settings,
+      dialogueOpen: false,
+      hasWarningBanner: false,
+    });
     set({
       phase: 'playing',
       playMode: 'office',
       seed,
-      clock: createInitialClock(),
-      weather: createInitialWeatherState(seed),
+      clock,
+      weather,
       player,
       npcs,
-      soc: createInitialSocState(),
+      soc,
       career: carry.career,
       operations: carry.operations,
       specializations: carry.specializations,
       endgame: carry.endgame,
       atmosphere: createInitialAtmosphereState(state.atmosphere.optionalMysteryEnabled),
+      events,
+      audioSnapshot,
+      pendingAudioCue: null,
       activePrompt: findNearestInteraction(player.position, npcs, null),
       activeDialogue: null,
       transitionOverlayText: null,
@@ -2112,11 +2660,88 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
     }));
   },
 
+  resolveEventChoice: (instanceId, choiceId) => {
+    const state = get();
+    const ctx = buildEventDirectorContext({
+      day: state.clock.day,
+      minuteOfDay: state.clock.minuteOfDay,
+      totalMinutes: state.clock.totalMinutes,
+      weatherCondition: state.weather.condition,
+      npcs: state.npcs,
+      operations: state.operations,
+      playerNeeds: state.player.needs,
+      playerRoom: state.player.currentRoom,
+      soc: state.soc,
+      career: state.career,
+      paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+      seed: state.seed,
+    });
+    const res = resolveDynamicEventChoice(
+      state.events,
+      instanceId,
+      choiceId,
+      ctx,
+      state.career,
+      state.npcs,
+      state.operations,
+      state.player.needs,
+    );
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: state.phase,
+      playMode: state.playMode,
+      totalMinutes: state.clock.totalMinutes,
+      playerRoom: state.player.currentRoom,
+      weather: state.weather,
+      npcs: res.npcs,
+      soc: state.soc,
+      events: res.director,
+      settings: state.settings,
+      dialogueOpen: Boolean(state.activeDialogue),
+      hasWarningBanner: false,
+      previousMood: state.audioSnapshot.mood,
+    });
+    set({
+      events: res.director,
+      career: res.career,
+      npcs: res.npcs,
+      operations: res.operations,
+      player: { ...state.player, needs: res.playerNeeds },
+      audioSnapshot,
+      pendingAudioCue: res.wasCrisisOrHorror ? 'relief' : state.pendingAudioCue,
+      feedbackBanner: res.outcomeNote
+        ? {
+            id: bannerSeq++,
+            text: res.outcomeNote,
+            tone: 'positive',
+            expiresAtMs: Date.now() + 5500,
+          }
+        : state.feedbackBanner,
+    });
+  },
+
+  consumePendingAudioCue: () => {
+    set({ pendingAudioCue: null });
+  },
+
   updateSettings: (updater) => {
     set((state) => {
       const next = updater(state.settings);
       persistSettings(next);
-      return { settings: next };
+      const audioSnapshot = computeAudioSnapshotForParts({
+        phase: state.phase,
+        playMode: state.playMode,
+        totalMinutes: state.clock.totalMinutes,
+        playerRoom: state.player.currentRoom,
+        weather: state.weather,
+        npcs: state.npcs,
+        soc: state.soc,
+        events: state.events,
+        settings: next,
+        dialogueOpen: Boolean(state.activeDialogue),
+        hasWarningBanner: state.feedbackBanner?.tone === 'warning',
+        previousMood: state.audioSnapshot.mood,
+      });
+      return { settings: next, audioSnapshot };
     });
   },
 
@@ -2147,6 +2772,8 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       specializations: state.specializations,
       endgame: state.endgame,
       atmosphere: state.atmosphere,
+      events: state.events,
+      audioMood: state.audioSnapshot.mood,
       settings: state.settings,
     };
   },
@@ -2160,14 +2787,31 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
       deskPosition: { ...n.deskPosition },
       path: n.path.map((p) => ({ ...p })),
     }));
+    const soc = normalizeSocState(save.soc);
     const career = normalizeCareerState(save.career, save.player.name);
     const operations = normalizeOperationsState(save.operations);
     const specializations = normalizeSpecializationsState(save.specializations);
     const endgame = normalizeEndgameState(save.endgame);
     const atmosphere = normalizeAtmosphereState(save.atmosphere);
+    const events = normalizeEventDirectorState(save.events);
+    const playMode = save.player.seatedAtId ? 'soc' : 'office';
+    const audioSnapshot = computeAudioSnapshotForParts({
+      phase: 'playing',
+      playMode,
+      totalMinutes: save.clock.totalMinutes,
+      playerRoom: save.player.currentRoom,
+      weather: save.weather,
+      npcs,
+      soc,
+      events,
+      settings: normalizedSettings,
+      dialogueOpen: false,
+      hasWarningBanner: false,
+      previousMood: save.audioMood,
+    });
     set({
       phase: 'playing',
-      playMode: save.player.seatedAtId ? 'soc' : 'office',
+      playMode,
       seed: save.seed,
       clock: { ...save.clock, paused: false },
       weather: { ...save.weather },
@@ -2178,12 +2822,15 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
         needs: { ...save.player.needs },
       },
       npcs,
-      soc: normalizeSocState(save.soc),
+      soc,
       career,
       operations,
       specializations,
       endgame,
       atmosphere,
+      events,
+      audioSnapshot,
+      pendingAudioCue: null,
       settings: normalizedSettings,
       activePrompt: findNearestInteraction(
         save.player.position,

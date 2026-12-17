@@ -310,6 +310,9 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         store.seed !== lastObservedSeed ||
         store.player.seatedAtId !== lastObservedSeated
       ) {
+        if (store.seed !== lastObservedSeed) {
+          audioRef.current.restoreMood(store.audioSnapshot.mood);
+        }
         lastObservedSeed = store.seed;
         lastObservedSeated = store.player.seatedAtId;
         livePlayerPos.x = store.player.position.x;
@@ -489,25 +492,33 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         }
       }
 
-      // Update dynamic Day/Night & weather lighting
+      // Update dynamic Day/Night, weather, and event lighting
+      const eff = freshStore.events.activeEffects;
+      const totMin = freshStore.clock.totalMinutes;
       lightingRig.updateForTimeOfDay(
         freshStore.clock.minuteOfDay,
         elapsedTime,
         freshStore.settings.graphics.reducedMotion,
         freshStore.weather,
         officeScene.skylineMat,
+        {
+          powerOutage: eff.powerOutageUntilMin > totMin,
+          emergencyLighting: eff.emergencyLightingUntilMin > totMin,
+        },
       );
 
-      // Update layered procedural audio ambience
-      const currentRoomNow = getRoomForPosition(livePlayerPos);
+      // Update Adaptive Audio Director & Event Audio Cues
       if (freshStore.phase === 'playing') {
-        audioRef.current.updateAmbience(
+        audioRef.current.updateAdaptiveState(
           dt,
-          rainStrength,
+          freshStore.audioSnapshot,
           typingStaffCount,
-          freshStore.weather.windStrength,
-          currentRoomNow === 'server_room',
+          freshStore.weather.condition,
         );
+        if (freshStore.pendingAudioCue) {
+          audioRef.current.playEventCue(freshStore.pendingAudioCue);
+          freshStore.consumePendingAudioCue();
+        }
       }
 
       // Camera Choreography (Title Flyover vs Elevated 3/4 Zones vs Workstation Close-Up)

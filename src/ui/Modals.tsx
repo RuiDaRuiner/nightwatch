@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { X, Download, Upload, Trash2, BookOpen, Archive } from 'lucide-react';
+import { X, Download, Upload, Trash2, BookOpen, Archive, ScrollText } from 'lucide-react';
 import {
   NIGHT_ATMOSPHERE_EVENTS,
   NPC_STORY_BEATS,
 } from '../game/atmosphere/atmosphereSimulation';
 import { OfficeAudioEngine } from '../game/audio/audioEngine';
+import { DynamicEventCategory } from '../game/events/types';
 import { formatNpcActivityLabel } from '../game/npc/npcSimulation';
 import { useNightwatchStore } from '../game/store';
 import { formatCalendarDate, formatClockTime } from '../game/time/clock';
@@ -245,7 +246,7 @@ export function SettingsModal({ audioEngine }: ModalProps) {
 
           <div className="space-y-3 border-t border-slate-800 pt-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-              Audio & Reminders
+              Adaptive Audio &amp; World Events
             </h3>
 
             <label className="flex items-center justify-between cursor-pointer">
@@ -275,6 +276,24 @@ export function SettingsModal({ audioEngine }: ModalProps) {
                   updateSettings((p) => ({
                     ...p,
                     audio: { ...p.audio, masterVolume: Number(e.target.value) },
+                  }))
+                }
+                className="w-40 accent-amber-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-300">Music &amp; Adaptive Score</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.audio.musicVolume}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    audio: { ...p.audio, musicVolume: Number(e.target.value) },
                   }))
                 }
                 className="w-40 accent-amber-500"
@@ -315,6 +334,82 @@ export function SettingsModal({ audioEngine }: ModalProps) {
                 }
                 className="w-40 accent-amber-500"
               />
+            </div>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">Adaptive Audio Director</span>
+              <input
+                type="checkbox"
+                checked={settings.audio.adaptiveAudioEnabled}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    audio: { ...p.audio, adaptiveAudioEnabled: e.target.checked },
+                  }))
+                }
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">Environmental Spatial Audio</span>
+              <input
+                type="checkbox"
+                checked={settings.audio.environmentalAudioEnabled}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    audio: { ...p.audio, environmentalAudioEnabled: e.target.checked },
+                  }))
+                }
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
+
+            <div className="rounded border border-slate-800 bg-[#090e15] p-3 space-y-2.5">
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
+                  <div className="text-slate-200 font-medium">Rare Paranormal Events</div>
+                  <div className="text-[11px] text-slate-400">
+                    Optional mystery &amp; horror encounters. Disabling keeps all normal office, NPC, environmental, and SOC events active.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.audio.paranormalEventsEnabled}
+                  onChange={(e) =>
+                    updateSettings((p) => ({
+                      ...p,
+                      audio: { ...p.audio, paranormalEventsEnabled: e.target.checked },
+                    }))
+                  }
+                  className="h-4 w-4 shrink-0 accent-amber-500"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-xs text-slate-300">Horror Audio Intensity</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={!settings.audio.paranormalEventsEnabled}
+                    value={settings.audio.horrorIntensity}
+                    onChange={(e) =>
+                      updateSettings((p) => ({
+                        ...p,
+                        audio: { ...p.audio, horrorIntensity: Number(e.target.value) },
+                      }))
+                    }
+                    className="w-32 accent-amber-500 disabled:opacity-40"
+                  />
+                  <span className="w-9 text-right font-mono-tabular text-xs text-slate-400">
+                    {Math.round(settings.audio.horrorIntensity * 100)}%
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1030,12 +1125,271 @@ export function FieldManualModal() {
 
           <section className="rounded border border-slate-800 bg-[#090e15] p-3.5">
             <h3 className="font-semibold uppercase tracking-wider text-slate-200">
-              4. Offline Privacy, Accessibility &amp; Portable Saves
+              4. Dynamic World Events, Adaptive Audio &amp; Portable Saves
             </h3>
             <p className="mt-1 text-slate-300">
-              All simulation, audio synthesis, and IndexedDB persistence run 100% locally in your browser with automatic v1–v9 save schema migration and JSON export/import. Visit Settings anytime to enable High-Contrast HUD, Large UI Text Scale, Ambient Audio Captions, or Reduced Motion.
+              All simulation, adaptive sound synthesis, and IndexedDB persistence run 100% locally in your browser with automatic v1–v10 save schema migration and JSON export/import. Check the Event Journal anytime to track multi-stage office events, facility faults, and optional mysteries. Visit Settings to customize Adaptive Audio, Spatial Sound, Paranormal Events, or Accessibility options.
             </p>
           </section>
+        </div>
+
+        <div className="mt-5 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setActiveModal('none')}
+            className="rounded bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+          >
+            Close [Esc]
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatRequiredActionHint(hint?: string): string | null {
+  if (!hint) return null;
+  if (hint === 'talk_any') return 'Talk to any on-duty colleague on the floor';
+  if (hint === 'soc_work') return 'Sit at SOC Workstation #01 to inspect telemetry';
+  if (hint.startsWith('room:')) {
+    const room = hint.slice(5).replace(/_/g, ' ');
+    return `Walk to the ${room}`;
+  }
+  if (hint.startsWith('interact:')) {
+    const obj = hint.slice(9).replace(/_/g, ' ');
+    return `Inspect the ${obj}`;
+  }
+  return hint;
+}
+
+const JOURNAL_FILTERS: Array<{ id: 'All' | DynamicEventCategory; label: string }> = [
+  { id: 'All', label: 'All Events' },
+  { id: 'DailyOffice', label: 'Daily Office' },
+  { id: 'Environmental', label: 'Environmental' },
+  { id: 'NPC', label: 'Colleagues' },
+  { id: 'SOC', label: 'SOC Ops' },
+  { id: 'MysteryParanormal', label: 'Mystery' },
+];
+
+export function EventJournalModal({ audioEngine }: ModalProps) {
+  const activeModal = useNightwatchStore((s) => s.activeModal);
+  const setActiveModal = useNightwatchStore((s) => s.setActiveModal);
+  const events = useNightwatchStore((s) => s.events);
+  const audioSnapshot = useNightwatchStore((s) => s.audioSnapshot);
+  const resolveEventChoice = useNightwatchStore((s) => s.resolveEventChoice);
+  const [filter, setFilter] = useState<'All' | DynamicEventCategory>('All');
+
+  if (activeModal !== 'journal') return null;
+
+  const filteredJournal =
+    filter === 'All'
+      ? events.journal
+      : events.journal.filter((entry) => entry.category === filter);
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060a]/85 p-4">
+      <div
+        data-testid="event-journal-modal"
+        className="w-full max-w-4xl max-h-[88vh] overflow-y-auto rounded border border-slate-700 bg-[#0b1018] p-6 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <ScrollText className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="font-display text-2xl font-bold tracking-wide text-slate-100">
+                Operations Event Journal &amp; Director Log
+              </h2>
+              <p className="text-xs text-slate-400">
+                Active Chains: <span className="font-mono-tabular text-amber-300">{events.activeEvents.length}</span> · Recorded History:{' '}
+                <span className="font-mono-tabular text-slate-200">{events.journal.length}</span> · Adaptive Audio Mood:{' '}
+                <span className="font-mono-tabular text-sky-300">{audioSnapshot.mood}</span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Close Event Journal"
+            onClick={() => {
+              audioEngine.play('click');
+              setActiveModal('none');
+            }}
+            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Active Multi-Stage Event Chains */}
+        <div className="mt-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+            Active Event Chains ({events.activeEvents.length}/2)
+          </h3>
+
+          {events.activeEvents.length === 0 ? (
+            <div className="mt-2 rounded border border-slate-800 bg-[#090e15] px-4 py-3 text-xs text-slate-400">
+              No active dynamic event chains right now. The Event Director continuously evaluates office occupancy, weather, workload, and shift conditions.
+            </div>
+          ) : (
+            <div className="mt-2 space-y-3">
+              {events.activeEvents.map((ev) => {
+                const actionHint = formatRequiredActionHint(ev.requiredActionHint);
+                return (
+                  <div
+                    key={ev.instanceId}
+                    className="rounded border border-amber-500/35 bg-[#0e1520] p-4 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-sm text-slate-100">{ev.title}</span>
+                        <span className="ml-2 font-mono-tabular text-[11px] text-slate-400">
+                          {ev.category} · {ev.rarity} · Day {ev.startedDay} {ev.startedTime}
+                        </span>
+                      </div>
+                      <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono-tabular text-[11px] text-amber-300">
+                        {ev.discoveryStatus} · Stage {ev.currentStageIndex}/{ev.totalStages} ({ev.investigationProgress}%)
+                      </span>
+                    </div>
+
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-sm bg-slate-800">
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-300"
+                        style={{ width: `${Math.max(8, ev.investigationProgress)}%` }}
+                      />
+                    </div>
+
+                    {actionHint && (
+                      <div className="mt-2.5 rounded border border-sky-500/30 bg-sky-950/25 px-3 py-1.5 text-sky-200">
+                        Next Step Hint: {actionHint}
+                      </div>
+                    )}
+
+                    <div className="mt-2.5 space-y-1 text-slate-300">
+                      {ev.revealedNotes.map((note, idx) => (
+                        <div key={idx} className="leading-relaxed">
+                          • {note}
+                        </div>
+                      ))}
+                    </div>
+
+                    {ev.npcReactions.length > 0 && (
+                      <div className="mt-2.5 border-t border-slate-800 pt-2 space-y-1 text-[11px] text-slate-400">
+                        {ev.npcReactions.map((r, idx) => (
+                          <div key={idx}>
+                            <span className="text-emerald-300 font-medium">{r.npcName}:</span> &ldquo;{r.reaction}&rdquo;
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {ev.awaitingPlayerChoice && ev.pendingChoices.length > 0 && (
+                      <div className="mt-3 border-t border-slate-800 pt-3">
+                        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                          Action / Resolution Decision
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {ev.pendingChoices.map((choice) => (
+                            <button
+                              key={choice.id}
+                              type="button"
+                              onClick={() => {
+                                audioEngine.play('click');
+                                resolveEventChoice(ev.instanceId, choice.id);
+                              }}
+                              className="rounded border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-left text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                            >
+                              {choice.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Recorded Event History */}
+        <div className="mt-5 border-t border-slate-800 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Event History &amp; Discovered Explanations
+            </h3>
+            <div className="flex flex-wrap gap-1">
+              {JOURNAL_FILTERS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`rounded px-2.5 py-1 text-[11px] cursor-pointer ${
+                    filter === tab.id
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-2.5 max-h-72 overflow-y-auto pr-1">
+            {filteredJournal.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No recorded events in this category yet.
+              </p>
+            ) : (
+              filteredJournal.map((entry) => {
+                const isClosed =
+                  entry.discoveryStatus === 'Resolved' || entry.discoveryStatus === 'Unexplained';
+                return (
+                  <div
+                    key={entry.instanceId}
+                    className="rounded border border-slate-800 bg-[#090e15] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-slate-100">{entry.title}</span>
+                        <span className="ml-2 font-mono-tabular text-[11px] text-slate-400">
+                          {entry.category} · {entry.rarity}
+                        </span>
+                      </div>
+                      <span
+                        className={`font-mono-tabular text-[11px] ${
+                          entry.discoveryStatus === 'Resolved'
+                            ? 'text-emerald-300'
+                            : entry.discoveryStatus === 'Unexplained'
+                              ? 'text-sky-300'
+                              : 'text-amber-300'
+                        }`}
+                      >
+                        Day {entry.day} {entry.timestamp} · {entry.discoveryStatus} ({entry.investigationProgress}%)
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 space-y-0.5 text-slate-400">
+                      {entry.revealedNotes.map((note, idx) => (
+                        <div key={idx}>• {note}</div>
+                      ))}
+                    </div>
+
+                    {entry.consequences.length > 0 && (
+                      <div className="mt-2 text-[11px] text-amber-200/90">
+                        Outcome: {entry.consequences.join(' · ')}
+                      </div>
+                    )}
+
+                    {isClosed && entry.discoveredExplanation && (
+                      <div className="mt-2 rounded border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1.5 text-[11px] text-emerald-200">
+                        Explanation: {entry.discoveredExplanation}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
 
         <div className="mt-5 flex justify-end">

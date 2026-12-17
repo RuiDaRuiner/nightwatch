@@ -1,6 +1,8 @@
 import { normalizeAtmosphereState } from '../game/atmosphere/atmosphereSimulation';
+import { AudioMoodState } from '../game/audio/audioDirector';
 import { normalizeCareerState } from '../game/career/careerSimulation';
 import { normalizeEndgameState } from '../game/endgame/endgameSimulation';
+import { normalizeEventDirectorState } from '../game/events/eventDirector';
 import { createInitialNpcs } from '../game/npc/npcSimulation';
 import { normalizeOperationsState } from '../game/operations/operationsSimulation';
 import { createInitialSocState, normalizeSocState } from '../game/soc/socSimulation';
@@ -17,6 +19,7 @@ import {
   SaveGameV7,
   SaveGameV8,
   SaveGameV9,
+  SaveGameV10,
   SaveSlotMetadata,
 } from '../game/types';
 import { createInitialWeatherState } from '../game/weather/weatherSimulation';
@@ -28,7 +31,7 @@ const SETTINGS_STORAGE_KEY = 'nightwatch_settings_v1';
 const FALLBACK_LOCAL_KEY = 'nightwatch_saves_fallback_v1';
 const VETERAN_LEGACY_KEY = 'nightwatch_veteran_legacy_v1';
 
-export const CURRENT_SAVE_SCHEMA_VERSION = 9;
+export const CURRENT_SAVE_SCHEMA_VERSION = 10;
 
 export const DEFAULT_SETTINGS: GameSettings = {
   graphics: {
@@ -44,7 +47,12 @@ export const DEFAULT_SETTINGS: GameSettings = {
     muted: false,
     masterVolume: 0.65,
     ambienceVolume: 0.5,
+    musicVolume: 0.5,
     sfxVolume: 0.75,
+    adaptiveAudioEnabled: true,
+    environmentalAudioEnabled: true,
+    paranormalEventsEnabled: true,
+    horrorIntensity: 0.65,
   },
   needReminders: true,
   highContrastHud: false,
@@ -115,7 +123,7 @@ export function normalizeSettings(raw: Partial<GameSettings> | undefined): GameS
   };
 }
 
-export function migrateSaveData(raw: unknown): SaveGameV9 {
+export function migrateSaveData(raw: unknown): SaveGameV10 {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Save payload is not an object.');
   }
@@ -127,7 +135,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     Partial<Omit<SaveGameV6, 'schemaVersion'>> &
     Partial<Omit<SaveGameV7, 'schemaVersion'>> &
     Partial<Omit<SaveGameV8, 'schemaVersion'>> &
-    Partial<Omit<SaveGameV9, 'schemaVersion'>> & {
+    Partial<Omit<SaveGameV9, 'schemaVersion'>> &
+    Partial<Omit<SaveGameV10, 'schemaVersion'>> & {
       schemaVersion?: unknown;
     };
 
@@ -148,7 +157,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     });
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Migrated Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -163,6 +172,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -173,7 +184,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     }
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Night Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -188,6 +199,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -198,7 +211,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     }
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Night Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -213,6 +226,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -223,7 +238,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     }
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Night Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -238,6 +253,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -248,7 +265,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     }
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Night Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -263,6 +280,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -273,7 +292,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     }
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Night Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -288,6 +307,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(candidate.specializations),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -298,7 +319,7 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     }
     const seed = candidate.seed ?? 1998;
     return {
-      schemaVersion: 9,
+      schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
       label: candidate.label ?? 'Night Shift',
       savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -313,11 +334,40 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
       specializations: normalizeSpecializationsState(candidate.specializations),
       endgame: normalizeEndgameState(candidate.endgame),
       atmosphere: normalizeAtmosphereState(undefined),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
       settings: normalizeSettings(candidate.settings),
     };
   }
 
-  if (candidate.schemaVersion !== 9) {
+  if (candidate.schemaVersion === 9) {
+    if (!candidate.clock || !candidate.player || !Array.isArray(candidate.npcs) || !candidate.soc) {
+      throw new Error('v9 save file is missing required simulation fields.');
+    }
+    const seed = candidate.seed ?? 1998;
+    return {
+      schemaVersion: 10,
+      slotId: candidate.slotId ?? 'slot_1',
+      label: candidate.label ?? 'Night Shift',
+      savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
+      seed,
+      clock: candidate.clock,
+      weather: candidate.weather ?? createInitialWeatherState(seed),
+      player: candidate.player,
+      npcs: candidate.npcs,
+      soc: normalizeSocState(candidate.soc),
+      career: normalizeCareerState(candidate.career, candidate.player.name),
+      operations: normalizeOperationsState(candidate.operations),
+      specializations: normalizeSpecializationsState(candidate.specializations),
+      endgame: normalizeEndgameState(candidate.endgame),
+      atmosphere: normalizeAtmosphereState(candidate.atmosphere),
+      events: normalizeEventDirectorState(undefined),
+      audioMood: 'Calm',
+      settings: normalizeSettings(candidate.settings),
+    };
+  }
+
+  if (candidate.schemaVersion !== 10) {
     throw new Error(`Unsupported save schema version: ${String(candidate.schemaVersion)}`);
   }
 
@@ -326,8 +376,22 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
   }
 
   const seed = candidate.seed ?? 1998;
+  const validMoods: AudioMoodState[] = [
+    'Calm',
+    'Normal',
+    'Busy',
+    'Tension',
+    'Critical',
+    'Mystery',
+    'Horror',
+    'Relief',
+  ];
+  const audioMood: AudioMoodState = validMoods.includes(candidate.audioMood as AudioMoodState)
+    ? (candidate.audioMood as AudioMoodState)
+    : 'Calm';
+
   return {
-    schemaVersion: 9,
+    schemaVersion: 10,
     slotId: candidate.slotId ?? 'slot_1',
     label: candidate.label ?? 'Night Shift',
     savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
@@ -342,6 +406,8 @@ export function migrateSaveData(raw: unknown): SaveGameV9 {
     specializations: normalizeSpecializationsState(candidate.specializations),
     endgame: normalizeEndgameState(candidate.endgame),
     atmosphere: normalizeAtmosphereState(candidate.atmosphere),
+    events: normalizeEventDirectorState(candidate.events),
+    audioMood,
     settings: normalizeSettings(candidate.settings),
   };
 }

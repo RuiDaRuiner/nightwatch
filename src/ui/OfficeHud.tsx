@@ -7,6 +7,7 @@ import {
   Users,
   Archive,
   BookOpen,
+  ScrollText,
 } from 'lucide-react';
 import { getCameraZone } from '../game/content/officeLayout';
 import { getNeedWarnings } from '../game/needs/needs';
@@ -61,6 +62,8 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
   const npcs = useNightwatchStore((s) => s.npcs);
   const career = useNightwatchStore((s) => s.career);
   const atmosphere = useNightwatchStore((s) => s.atmosphere);
+  const events = useNightwatchStore((s) => s.events);
+  const audioSnapshot = useNightwatchStore((s) => s.audioSnapshot);
   const settings = useNightwatchStore((s) => s.settings);
   const activePrompt = useNightwatchStore((s) => s.activePrompt);
   const activeDialogue = useNightwatchStore((s) => s.activeDialogue);
@@ -82,6 +85,14 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
   const onDutyCount = npcs.filter((n) => n.onDuty && n.activity !== 'off_duty').length;
   const unreadMessagesCount = career.messages.filter((m) => !m.read).length;
   const warnings = settings.needReminders ? getNeedWarnings(player.needs) : [];
+  const activeDynamicCount = events.activeEvents.length;
+  const eff = events.activeEffects;
+  const activeFacilityAlerts: string[] = [];
+  if (eff.powerOutageUntilMin > clock.totalMinutes) activeFacilityAlerts.push('Power Outage');
+  if (eff.fireAlarmUntilMin > clock.totalMinutes) activeFacilityAlerts.push('Fire Alarm');
+  if (eff.hvacMalfunctionUntilMin > clock.totalMinutes) activeFacilityAlerts.push('HVAC Fault');
+  if (eff.networkInstabilityUntilMin > clock.totalMinutes) activeFacilityAlerts.push('Network Unstable');
+
   const panelSurface = settings.highContrastHud
     ? 'border-amber-300/80 bg-[#05080f]/98'
     : 'border-slate-700/80 bg-[#0b1018]/92';
@@ -116,9 +127,16 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
               </>
             )}
           </div>
-          {settings.ambientAudioCaptions && atmosphere.lastAudioCaption && (
+          {activeFacilityAlerts.length > 0 && (
+            <div className="mt-1 text-[11px] font-medium text-amber-300">
+              Facility Alert: {activeFacilityAlerts.join(' · ')}
+            </div>
+          )}
+          {settings.ambientAudioCaptions && (
             <div className="mt-1 text-[11px] font-mono-tabular text-sky-300">
-              {atmosphere.lastAudioCaption}
+              [Audio: {audioSnapshot.mood}
+              {audioSnapshot.duckingActive ? ' · Ducked' : ''}]
+              {atmosphere.lastAudioCaption ? ` ${atmosphere.lastAudioCaption}` : ''}
             </div>
           )}
           <div className="mt-2 flex items-center gap-1">
@@ -172,6 +190,26 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
           >
             <Users className="h-3.5 w-3.5" />
             <span>Roster</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Event Journal"
+            title="Operations Event Journal & Director Log"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              audioEngine.play('click');
+              setActiveModal('journal');
+            }}
+            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <ScrollText className="h-3.5 w-3.5 text-amber-300" />
+            <span>Journal</span>
+            {activeDynamicCount > 0 && (
+              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-300 border border-amber-500/40">
+                {activeDynamicCount}
+              </span>
+            )}
           </button>
           <button
             type="button"

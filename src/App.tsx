@@ -4,6 +4,7 @@ import { OfficeAudioEngine } from './game/audio/audioEngine';
 import { useNightwatchStore } from './game/store';
 import {
   ArchiveModal,
+  EventJournalModal,
   FieldManualModal,
   PauseModal,
   SaveLoadModal,
@@ -19,14 +20,20 @@ export default function App() {
   const phase = useNightwatchStore((s) => s.phase);
   const playMode = useNightwatchStore((s) => s.playMode);
   const settings = useNightwatchStore((s) => s.settings);
+  const seed = useNightwatchStore((s) => s.seed);
+  const audioMood = useNightwatchStore((s) => s.audioSnapshot.mood);
   const startNewCareer = useNightwatchStore((s) => s.startNewCareer);
 
   const audioEngine = useMemo(() => new OfficeAudioEngine(settings.audio), []);
 
-  // Sync audio settings whenever updated
+  // Sync audio settings & restored mood cleanly
   useEffect(() => {
     audioEngine.applySettings(settings.audio);
   }, [audioEngine, settings.audio]);
+
+  useEffect(() => {
+    audioEngine.restoreMood(audioMood);
+  }, [audioEngine, seed, audioMood]);
 
   useEffect(() => {
     return () => {
@@ -81,6 +88,7 @@ export default function App() {
       <WhiteboardModal />
       <ShiftRosterModal />
       <ArchiveModal />
+      <EventJournalModal audioEngine={audioEngine} />
       <FieldManualModal />
     </div>
   );

@@ -3,6 +3,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { getDaylightFactor } from '../time/clock';
 import { WeatherState } from '../types';
 
+export interface LightingEnvEffects {
+  powerOutage: boolean;
+  emergencyLighting: boolean;
+}
+
 export interface LightingRig {
   updateForTimeOfDay: (
     minuteOfDay: number,
@@ -10,6 +15,7 @@ export interface LightingRig {
     reducedFlicker: boolean,
     weather?: WeatherState,
     skylineMat?: THREE.MeshBasicMaterial,
+    envEffects?: LightingEnvEffects,
   ) => void;
   dispose: () => void;
 }
@@ -31,6 +37,9 @@ const _skyNightTint = new THREE.Color(0x90a8c8);
 const _skyDayTint = new THREE.Color(0xffffff);
 const _skyStormTint = new THREE.Color(0x73869c);
 const _skyWorkTint = new THREE.Color();
+const _corridorNormalColor = new THREE.Color(0x93c5fd);
+const _emergencyAmberColor = new THREE.Color(0xf59e0b);
+const _wingWarmColor = new THREE.Color(0xfde68a);
 
 export function createOfficeLightingRig(
   scene: THREE.Scene,
@@ -101,10 +110,13 @@ export function createOfficeLightingRig(
     reducedFlicker: boolean,
     weather?: WeatherState,
     skylineMat?: THREE.MeshBasicMaterial,
+    envEffects?: LightingEnvEffects,
   ) => {
     const rawDaylight = getDaylightFactor(minuteOfDay);
     const stormDim = weather ? weather.intensity * 0.35 : 0;
     const daylight = Math.max(0, rawDaylight * (1 - stormDim));
+    const powerOutage = Boolean(envEffects?.powerOutage);
+    const emergencyLighting = Boolean(envEffects?.emergencyLighting) || powerOutage;
 
     _currentBg.copy(_nightBg).lerp(_dayBg, daylight);
     if (weather?.condition === 'Harbor Fog') {
@@ -144,12 +156,16 @@ export function createOfficeLightingRig(
 
     hemi.color.copy(_nightHemiSky).lerp(_dayHemiSky, daylight);
     hemi.groundColor.copy(_nightHemiGround).lerp(_dayHemiGround, daylight);
-    hemi.intensity = THREE.MathUtils.lerp(0.55, 1.15, daylight) + lightningBoost * 0.45;
+    hemi.intensity =
+      (THREE.MathUtils.lerp(0.55, 1.15, daylight) + lightningBoost * 0.45) *
+      (powerOutage ? 0.55 : 1);
 
     keyLight.color.copy(_nightKeyColor).lerp(_dayKeyColor, daylight);
-    keyLight.intensity = THREE.MathUtils.lerp(0.55, 1.55, daylight) + lightningBoost * 1.4;
+    keyLight.intensity =
+      (THREE.MathUtils.lerp(0.55, 1.55, daylight) + lightningBoost * 1.4) *
+      (powerOutage ? 0.45 : 1);
 
-    scene.environmentIntensity = THREE.MathUtils.lerp(0.32, 0.72, daylight);
+    scene.environmentIntensity = THREE.MathUtils.lerp(0.32, 0.72, daylight) * (powerOutage ? 0.4 : 1);
 
     let corridorMod = 1;
     if (!reducedFlicker && rawDaylight < 0.25) {
@@ -159,16 +175,43 @@ export function createOfficeLightingRig(
       }
     }
 
-    corridorLight.intensity = THREE.MathUtils.lerp(1.1, 1.8, rawDaylight) * corridorMod;
-    pantryLight.intensity = THREE.MathUtils.lerp(1.6, 2.1, rawDaylight);
-    westWingLight.intensity = THREE.MathUtils.lerp(1.25, 1.85, rawDaylight);
-    eastWingLight.intensity = THREE.MathUtils.lerp(1.35, 1.9, rawDaylight);
-    playerDeskLamp.intensity = THREE.MathUtils.lerp(2.4, 0.9, rawDaylight);
-    marcusDeskLamp.intensity = THREE.MathUtils.lerp(2.1, 0.8, rawDaylight);
+    const emergencyPulse =
+      emergencyLighting && !reducedFlicker ? 0.82 + Math.sin(elapsedSec * 3.1) * 0.18 : 1;
+
+    if (emergencyLighting) {
+      corridorLight.color.copy(_emergencyAmberColor);
+      westWingLight.color.copy(_emergencyAmberColor);
+      eastWingLight.color.copy(_emergencyAmberColor);
+    } else {
+      corridorLight.color.copy(_corridorNormalColor);
+      westWingLight.color.copy(_corridorNormalColor);
+      eastWingLight.color.copy(_wingWarmColor);
+    }
+
+    if (powerOutage) {
+      corridorLight.intensity = 0.9 * emergencyPulse;
+      pantryLight.intensity = 0.42;
+      westWingLight.intensity = 0.8 * emergencyPulse;
+      eastWingLight.intensity = 0.8 * emergencyPulse;
+      playerDeskLamp.intensity = 1.4; // UPS battery backup on SOC desk #01
+      marcusDeskLamp.intensity = 0.65;
+    } else {
+      corridorLight.intensity =
+        THREE.MathUtils.lerp(1.1, 1.8, rawDaylight) * corridorMod * emergencyPulse;
+      pantryLight.intensity = THREE.MathUtils.lerp(1.6, 2.1, rawDaylight);
+      westWingLight.intensity = THREE.MathUtils.lerp(1.25, 1.85, rawDaylight);
+      eastWingLight.intensity = THREE.MathUtils.lerp(1.35, 1.9, rawDaylight);
+      playerDeskLamp.intensity = THREE.MathUtils.lerp(2.4, 0.9, rawDaylight);
+      marcusDeskLamp.intensity = THREE.MathUtils.lerp(2.1, 0.8, rawDaylight);
+    }
 
     ceilingPanels.forEach((mat, idx) => {
-      const base = THREE.MathUtils.lerp(0.32, 0.95, rawDaylight);
-      mat.emissiveIntensity = idx === 5 ? base * corridorMod : base;
+      if (powerOutage) {
+        mat.emissiveIntensity = idx === 0 ? 0.16 : 0.04;
+      } else {
+        const base = THREE.MathUtils.lerp(0.32, 0.95, rawDaylight);
+        mat.emissiveIntensity = idx === 5 ? base * corridorMod : base;
+      }
     });
   };
 
