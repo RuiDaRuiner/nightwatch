@@ -44,3 +44,7 @@
     rgba(0, 0, 0, 0.14) 4px
   );
 }
+
+html.ui-text-large {
+  font-size: 18px;
+}

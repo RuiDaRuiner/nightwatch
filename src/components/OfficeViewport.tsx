@@ -482,7 +482,7 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           for (let i = 0; i < arr.length; i += 3) {
             arr[i] += dt * windX;
             arr[i + 1] -= dt * fallSpeed;
-            if (arr[i] > 10) arr[i] = -16;
+            if (arr[i] > 16) arr[i] = -16;
             if (arr[i + 1] < 0) arr[i + 1] = 5.0;
           }
           posAttr.needsUpdate = true;
@@ -499,8 +499,15 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
       );
 
       // Update layered procedural audio ambience
+      const currentRoomNow = getRoomForPosition(livePlayerPos);
       if (freshStore.phase === 'playing') {
-        audioRef.current.updateAmbience(dt, rainStrength, typingStaffCount);
+        audioRef.current.updateAmbience(
+          dt,
+          rainStrength,
+          typingStaffCount,
+          freshStore.weather.windStrength,
+          currentRoomNow === 'server_room',
+        );
       }
 
       // Camera Choreography (Title Flyover vs Elevated 3/4 Zones vs Workstation Close-Up)

@@ -36,13 +36,15 @@ export function stepWeatherSimulation(
 
   let condition: WeatherCondition;
   if (daylight > 0.6) {
-    if (roll < 0.42) condition = 'Clear';
-    else if (roll < 0.74) condition = 'Overcast';
+    if (roll < 0.36) condition = 'Clear';
+    else if (roll < 0.62) condition = 'Overcast';
+    else if (roll < 0.78) condition = 'Harbor Fog';
     else condition = 'Light Rain';
   } else {
-    if (roll < 0.22) condition = 'Clear';
-    else if (roll < 0.46) condition = 'Overcast';
-    else if (roll < 0.78) condition = 'Light Rain';
+    if (roll < 0.2) condition = 'Clear';
+    else if (roll < 0.36) condition = 'Overcast';
+    else if (roll < 0.56) condition = 'Harbor Fog';
+    else if (roll < 0.8) condition = 'Light Rain';
     else if (roll < 0.92) condition = 'Heavy Rain';
     else condition = 'Thunderstorm';
   }
@@ -50,6 +52,7 @@ export function stepWeatherSimulation(
   const intensityMap: Record<WeatherCondition, number> = {
     Clear: 0,
     Overcast: 0.15,
+    'Harbor Fog': 0.22,
     'Light Rain': 0.52,
     'Heavy Rain': 0.85,
     Thunderstorm: 1.0,
@@ -58,13 +61,21 @@ export function stepWeatherSimulation(
   const windMap: Record<WeatherCondition, number> = {
     Clear: 0.15,
     Overcast: 0.3,
+    'Harbor Fog': 0.18,
     'Light Rain': 0.48,
     'Heavy Rain': 0.74,
     Thunderstorm: 0.92,
   };
 
   const tempBase = daylight > 0.5 ? 16 : 9;
-  const tempOffset = condition === 'Clear' ? 2 : condition === 'Thunderstorm' ? -2 : 0;
+  const tempOffset =
+    condition === 'Clear'
+      ? 2
+      : condition === 'Thunderstorm'
+        ? -2
+        : condition === 'Harbor Fog'
+          ? -1
+          : 0;
 
   return {
     condition,
@@ -78,6 +89,7 @@ export function stepWeatherSimulation(
 export function formatWeatherLabel(condition: WeatherCondition, minuteOfDay: number): string {
   const isNight = getDaylightFactor(minuteOfDay) < 0.35;
   if (condition === 'Clear') return isNight ? 'Clear Night' : 'Clear Sky';
+  if (condition === 'Harbor Fog') return isNight ? 'Harbor Fog' : 'Morning Mist';
   if (condition === 'Overcast' && minuteOfDay >= 330 && minuteOfDay <= 450) {
     return 'Morning Mist';
   }

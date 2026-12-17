@@ -6,13 +6,16 @@ export type RoomId =
   | 'corridor'
   | 'pantry'
   | 'meeting_room'
-  | 'server_room';
+  | 'server_room'
+  | 'executive_suite'
+  | 'archive_lounge';
 
 export type ShiftType = 'Day' | 'Evening' | 'Night';
 
 export type WeatherCondition =
   | 'Clear'
   | 'Overcast'
+  | 'Harbor Fog'
   | 'Light Rain'
   | 'Heavy Rain'
   | 'Thunderstorm';
@@ -165,6 +168,8 @@ export type InteractionType =
   | 'server_terminal'
   | 'window_view'
   | 'entrance_desk'
+  | 'executive_terminal'
+  | 'archive_cabinet'
   | 'npc_talk';
 
 export interface InteractiveObjectDef {
@@ -217,6 +222,9 @@ export interface GameSettings {
   graphics: GraphicsSettings;
   audio: AudioSettings;
   needReminders: boolean;
+  highContrastHud: boolean;
+  uiTextScale: 'normal' | 'large';
+  ambientAudioCaptions: boolean;
 }
 
 export interface SaveSlotMetadata {
@@ -230,7 +238,12 @@ export interface SaveSlotMetadata {
   currentRoom: RoomId;
 }
 
+import type { AtmosphereState } from './atmosphere/types';
+import type { CareerState } from './career/types';
+import type { EndgameState } from './endgame/types';
+import type { OperationsState } from './operations/types';
 import type { SocState } from './soc/types';
+import type { SpecializationsState } from './specializations/types';
 
 export interface SaveGameV1 {
   schemaVersion: 1;
@@ -286,7 +299,92 @@ export interface SaveGameV4 {
   settings: GameSettings;
 }
 
-export type SaveGame = SaveGameV4;
+export interface SaveGameV5 {
+  schemaVersion: 5;
+  slotId: string;
+  label: string;
+  savedAtIso: string;
+  seed: number;
+  clock: SimulationClock;
+  weather: WeatherState;
+  player: PlayerState;
+  npcs: NpcState[];
+  soc: SocState;
+  career: CareerState;
+  settings: GameSettings;
+}
+
+export interface SaveGameV6 {
+  schemaVersion: 6;
+  slotId: string;
+  label: string;
+  savedAtIso: string;
+  seed: number;
+  clock: SimulationClock;
+  weather: WeatherState;
+  player: PlayerState;
+  npcs: NpcState[];
+  soc: SocState;
+  career: CareerState;
+  operations: OperationsState;
+  settings: GameSettings;
+}
+
+export interface SaveGameV7 {
+  schemaVersion: 7;
+  slotId: string;
+  label: string;
+  savedAtIso: string;
+  seed: number;
+  clock: SimulationClock;
+  weather: WeatherState;
+  player: PlayerState;
+  npcs: NpcState[];
+  soc: SocState;
+  career: CareerState;
+  operations: OperationsState;
+  specializations: SpecializationsState;
+  settings: GameSettings;
+}
+
+export interface SaveGameV8 {
+  schemaVersion: 8;
+  slotId: string;
+  label: string;
+  savedAtIso: string;
+  seed: number;
+  clock: SimulationClock;
+  weather: WeatherState;
+  player: PlayerState;
+  npcs: NpcState[];
+  soc: SocState;
+  career: CareerState;
+  operations: OperationsState;
+  specializations: SpecializationsState;
+  endgame: EndgameState;
+  settings: GameSettings;
+}
+
+export interface SaveGameV9 {
+  schemaVersion: 9;
+  slotId: string;
+  label: string;
+  savedAtIso: string;
+  seed: number;
+  clock: SimulationClock;
+  weather: WeatherState;
+  player: PlayerState;
+  npcs: NpcState[];
+  soc: SocState;
+  career: CareerState;
+  operations: OperationsState;
+  specializations: SpecializationsState;
+  endgame: EndgameState;
+  atmosphere: AtmosphereState;
+  settings: GameSettings;
+}
+
+export type SaveGame = SaveGameV9;
 
 export interface DialogueChoice {
   id: string;

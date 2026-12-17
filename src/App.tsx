@@ -3,6 +3,8 @@ import { OfficeViewport } from './components/OfficeViewport';
 import { OfficeAudioEngine } from './game/audio/audioEngine';
 import { useNightwatchStore } from './game/store';
 import {
+  ArchiveModal,
+  FieldManualModal,
   PauseModal,
   SaveLoadModal,
   SettingsModal,
@@ -32,11 +34,13 @@ export default function App() {
     };
   }, [audioEngine]);
 
-  // Mirror state machine to document.body.dataset.state for deterministic QA
+  // Mirror state machine & accessibility preferences cleanly
   useEffect(() => {
     document.body.dataset.state = phase;
     document.body.dataset.mode = playMode;
-  }, [phase, playMode]);
+    document.documentElement.classList.toggle('ui-text-large', settings.uiTextScale === 'large');
+    document.documentElement.classList.toggle('ui-high-contrast', settings.highContrastHud);
+  }, [phase, playMode, settings.uiTextScale, settings.highContrastHud]);
 
   // Support ?autostart=1 for automated inspection & instant desktop launch
   useEffect(() => {
@@ -76,6 +80,8 @@ export default function App() {
       <SaveLoadModal audioEngine={audioEngine} />
       <WhiteboardModal />
       <ShiftRosterModal />
+      <ArchiveModal />
+      <FieldManualModal />
     </div>
   );
 }

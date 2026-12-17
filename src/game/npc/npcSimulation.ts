@@ -619,6 +619,13 @@ export function buildNpcDialogue(
   openAlertsCount: number,
   openIncidentsCount: number,
   weather: WeatherCondition,
+  storyBeat?: {
+    id: string;
+    promptLabel: string;
+    storyText: string;
+    trustDelta: number;
+    moodDelta: number;
+  },
 ): ActiveDialogue {
   const choices: DialogueChoice[] = [
     {
@@ -641,7 +648,9 @@ export function buildNpcDialogue(
       replyText:
         weather === 'Heavy Rain' || weather === 'Thunderstorm'
           ? 'Rough weather against the glass tonight. Glad to have reliable backup on the floor with you.'
-          : 'Appreciate the check-in. Grab tea or water whenever your focus dips — no heroics needed.',
+          : weather === 'Harbor Fog'
+            ? 'Thick harbor fog out north tonight. Quiet watch so far — appreciate the check-in.'
+            : 'Appreciate the check-in. Grab tea or water whenever your focus dips — no heroics needed.',
     },
   ];
 
@@ -664,6 +673,17 @@ export function buildNpcDialogue(
       moodDelta: 4,
       replyText:
         'Document any Closed false positives clearly and keep Incidents updated — morning shift reads those executive summaries first thing.',
+    });
+  }
+
+  if (storyBeat) {
+    choices.push({
+      id: `story:${storyBeat.id}`,
+      label: storyBeat.promptLabel,
+      trustDelta: storyBeat.trustDelta,
+      stressDelta: -4,
+      moodDelta: storyBeat.moodDelta,
+      replyText: storyBeat.storyText,
     });
   }
 

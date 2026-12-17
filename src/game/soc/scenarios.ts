@@ -365,6 +365,89 @@ export const SOC_SCENARIOS: readonly ScenarioTemplate[] = [
       },
     ],
   },
+  {
+    key: 'cicd_supply_chain_secret',
+    correlationId: 'CORR-CICD-SUPPLY',
+    triggerOffsetMinutes: 44,
+    title: 'CI/CD Pipeline Runner Accessed Production Signing Key Outside Release',
+    severity: 'Critical',
+    confidence: 89,
+    source: 'Cloud Audit',
+    assetId: 'APP-BUILD-03',
+    userRef: 'ci-runner',
+    businessImpact: 'Critical — Compromised build signing keys jeopardize downstream customer updates.',
+    detectionRationale: 'Unverified pull-request workflow invoked KMS ExportKey outside signed main branch.',
+    summary:
+      'Ephemeral workflow job on APP-BUILD-03 attempted unsigned secret export toward external webhook telemetry-sync.example.',
+    recommendedAction:
+      'Pin Cloud Audit & DNS telemetry, create Incident, revoke CI runner sessions, block telemetry-sync.example, and notify Samir Patel.',
+    events: [
+      {
+        category: 'CloudAPI',
+        summary: 'Unsigned branch workflow queried KMS secret asterion-release-signing-key.',
+        metadata: { caller: 'ci-runner', branch: 'pr-419-external', status: 'Flagged', asset: 'APP-BUILD-03' },
+      },
+      {
+        category: 'DNS',
+        summary: 'Build runner attempted outbound lookup to webhook telemetry-sync.example.',
+        metadata: { domain: 'telemetry-sync.example', queryType: 'A', rcode: 'NOERROR' },
+      },
+    ],
+    guidedSteps: [
+      {
+        label: 'Verify PR origin & CI/CD runner privileges on APP-BUILD-03',
+        hint: 'External PR forks must never touch production signing KMS keys.',
+      },
+      {
+        label: 'Create Incident, revoke sessions, block telemetry-sync.example, and notify Samir Patel',
+        hint: 'Do not shut down core AST-IDP-01; rotate CI tokens and block the exfiltration domain.',
+      },
+    ],
+    stage2: {
+      offsetAfterTriggerMinutes: 5,
+      category: 'CloudAPI',
+      summaryUncontained:
+        'Second pipeline job replayed ci-runner token against AST-CLD-REG01 artifact bucket.',
+      summaryContained:
+        'Follow-up CI runner token replay blocked by SOC revocation & indicator blocklist.',
+      metadataUncontained: { tokenState: 'Active', target: 'AST-CLD-REG01', status: '200 OK' },
+      metadataContained: { tokenState: 'Revoked', policy: 'SOC-Blocklist', status: '403 Denied' },
+    },
+  },
+  {
+    key: 'oauth_consent_campaign',
+    correlationId: 'CORR-OAUTH-CONSENT',
+    triggerOffsetMinutes: 56,
+    title: 'Rogue Third-Party OAuth Application Granted Executive Mail.ReadWrite',
+    severity: 'High',
+    confidence: 84,
+    source: 'Identity Gateway',
+    assetId: 'AST-IDP-01',
+    userRef: 'claire.vance',
+    businessImpact: 'High — Broad OAuth grant exposes confidential Finance & executive correspondence.',
+    detectionRationale: 'Unverified app Asterion-PDF-Sync requested Mail.ReadWrite and Files.Read.All.',
+    summary:
+      'User claire.vance consented to unverified OAuth app Asterion-PDF-Sync on AST-IDP-01 outside approved catalog.',
+    recommendedAction:
+      'Escalate to Incident, revoke OAuth user sessions, notify Claire Novak / business owner, and harden Cloud SecOps OAuth consent policy.',
+    events: [
+      {
+        category: 'Authentication',
+        summary: 'OAuth consent grant issued to unverified publisher Asterion-PDF-Sync.',
+        metadata: { scope: 'Mail.ReadWrite Files.Read.All', appId: 'oauth-9914-rogue', user: 'claire.vance' },
+      },
+    ],
+    guidedSteps: [
+      {
+        label: 'Inspect granted OAuth scopes & publisher trust status',
+        hint: 'Unverified external apps should never hold Mail.ReadWrite.',
+      },
+      {
+        label: 'Escalate to Incident, revoke sessions, and notify executive stakeholder',
+        hint: 'Target claire.vance session tokens rather than isolating enterprise AST-IDP-01.',
+      },
+    ],
+  },
 ];
 
 export interface ScenarioTruth {
@@ -467,5 +550,25 @@ export const SCENARIO_TRUTHS: Record<string, ScenarioTruth> = {
     overreactionWarning:
       'Suspend dev-contractor-09 and block drop-vault.example; preserve /tmp archive evidence before eradication.',
     summaryNote: 'Unauthorized after-hours contractor archive & exfiltration attempt.',
+  },
+  cicd_supply_chain_secret: {
+    scenarioKey: 'cicd_supply_chain_secret',
+    expectedVerdict: 'Malicious',
+    requiresContainment: true,
+    recommendedActions: ['revoke_sessions', 'block_indicator', 'preserve_snapshot', 'notify_owner'],
+    avoidIsolatingAssets: ['AST-IDP-01', 'AST-CLD-REG01'],
+    overreactionWarning:
+      'Revoke CI tokens and block telemetry-sync.example rather than shutting down core cloud storage or identity.',
+    summaryNote: 'External PR workflow probed production signing secret and exfiltration webhook.',
+  },
+  oauth_consent_campaign: {
+    scenarioKey: 'oauth_consent_campaign',
+    expectedVerdict: 'Malicious',
+    requiresContainment: true,
+    recommendedActions: ['revoke_sessions', 'notify_owner', 'enable_monitoring'],
+    avoidIsolatingAssets: ['AST-IDP-01', 'AST-MAIL-GW01'],
+    overreactionWarning:
+      'Revoke the rogue OAuth session grant for claire.vance rather than taking enterprise mail/SSO offline.',
+    summaryNote: 'Unverified third-party OAuth app obtained Mail.ReadWrite consent.',
   },
 };

@@ -11,18 +11,22 @@ export type SoundEffectType =
   | 'workstation'
   | 'stand'
   | 'door'
+  | 'archive'
+  | 'chime'
   | 'dialogue';
 
 /**
  * 100% procedural Web Audio synthesizer for layered office ambience & interaction SFX.
- * Includes HVAC hum, weather-driven rain hiss, and subtle office keyboard activity.
+ * Includes HVAC hum, weather-driven rain & wind wash, vault hum modulation, and office keyboard activity.
  */
 export class OfficeAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
   private hvacGain: GainNode | null = null;
+  private hvacFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private hvacRunning = false;
   private settings: AudioSettings;
@@ -81,20 +85,20 @@ export class OfficeAudioEngine {
       brownData[i] *= 2.4;
     }
 
-    // Layer 1: Constant low HVAC hum
+    // Layer 1: Constant low HVAC / Server Vault hum
     const hvacSource = this.ctx.createBufferSource();
     hvacSource.buffer = brownBuf;
     hvacSource.loop = true;
 
-    const hvacFilter = this.ctx.createBiquadFilter();
-    hvacFilter.type = 'lowpass';
-    hvacFilter.frequency.value = 320;
+    this.hvacFilter = this.ctx.createBiquadFilter();
+    this.hvacFilter.type = 'lowpass';
+    this.hvacFilter.frequency.value = 320;
 
     this.hvacGain = this.ctx.createGain();
     this.hvacGain.gain.value = 0.72;
 
-    hvacSource.connect(hvacFilter);
-    hvacFilter.connect(this.hvacGain);
+    hvacSource.connect(this.hvacFilter);
+    this.hvacFilter.connect(this.hvacGain);
     this.hvacGain.connect(this.ambienceGain);
     hvacSource.start();
 
@@ -121,14 +125,49 @@ export class OfficeAudioEngine {
     rainFilter.connect(this.rainGain);
     this.rainGain.connect(this.ambienceGain);
     rainSource.start();
+
+    // Layer 4: Exterior wind gust wash (modulated by weather wind strength)
+    const windSource = this.ctx.createBufferSource();
+    windSource.buffer = brownBuf;
+    windSource.loop = true;
+
+    const windFilter = this.ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 520;
+    windFilter.Q.value = 1.4;
+
+    this.windGain = this.ctx.createGain();
+    this.windGain.gain.value = 0.03;
+
+    windSource.connect(windFilter);
+    windFilter.connect(this.windGain);
+    this.windGain.connect(this.ambienceGain);
+    windSource.start();
   }
 
-  public updateAmbience(dt: number, weatherIntensity: number, typingStaffCount: number): void {
+  public updateAmbience(
+    dt: number,
+    weatherIntensity: number,
+    typingStaffCount: number,
+    windStrength = 0.2,
+    inServerVault = false,
+  ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
 
+    const now = this.ctx.currentTime;
     if (this.rainGain) {
       const targetRain = Math.max(0.02, weatherIntensity * 0.55);
-      this.rainGain.gain.setTargetAtTime(targetRain, this.ctx.currentTime, 0.4);
+      this.rainGain.gain.setTargetAtTime(targetRain, now, 0.4);
+    }
+
+    if (this.windGain) {
+      const targetWind = Math.max(0.015, windStrength * 0.28);
+      this.windGain.gain.setTargetAtTime(targetWind, now, 0.5);
+    }
+
+    if (this.hvacFilter && this.hvacGain) {
+      this.hvacFilter.frequency.setTargetAtTime(inServerVault ? 520 : 320, now, 0.35);
+      this.hvacGain.gain.setTargetAtTime(inServerVault ? 0.92 : 0.72, now, 0.35);
     }
 
     // Layer 3: Subtle ambient keyboard activity ticks scaled by active staff on the floor
@@ -136,7 +175,6 @@ export class OfficeAudioEngine {
       this.chatterCooldown -= dt * (0.8 + typingStaffCount * 0.45);
       if (this.chatterCooldown <= 0) {
         this.chatterCooldown = 1.6 + Math.random() * 2.8;
-        const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = 'triangle';
@@ -207,18 +245,34 @@ export class OfficeAudioEngine {
         break;
       }
 
-      case 'door': {
+      case 'door':
+      case 'chime': {
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, now);
-        osc.frequency.setValueAtTime(1180, now + 0.06);
+        osc.frequency.setValueAtTime(effect === 'chime' ? 740 : 880, now);
+        osc.frequency.setValueAtTime(effect === 'chime' ? 990 : 1180, now + 0.07);
         gain.gain.setValueAtTime(0.1, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
         osc.connect(gain);
         gain.connect(this.sfxGain);
         osc.start(now);
-        osc.stop(now + 0.15);
+        osc.stop(now + 0.17);
+        break;
+      }
+
+      case 'archive': {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(310, now + 0.09);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.connect(gain);
+        gain.connect(this.sfxGain);
+        osc.start(now);
+        osc.stop(now + 0.12);
         break;
       }
 

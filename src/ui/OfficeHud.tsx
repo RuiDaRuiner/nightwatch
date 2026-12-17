@@ -1,4 +1,13 @@
-import { Volume2, VolumeX, Pause, Save, Settings, Users } from 'lucide-react';
+import {
+  Volume2,
+  VolumeX,
+  Pause,
+  Save,
+  Settings,
+  Users,
+  Archive,
+  BookOpen,
+} from 'lucide-react';
 import { getCameraZone } from '../game/content/officeLayout';
 import { getNeedWarnings } from '../game/needs/needs';
 import { useNightwatchStore } from '../game/store';
@@ -50,6 +59,8 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
   const weather = useNightwatchStore((s) => s.weather);
   const player = useNightwatchStore((s) => s.player);
   const npcs = useNightwatchStore((s) => s.npcs);
+  const career = useNightwatchStore((s) => s.career);
+  const atmosphere = useNightwatchStore((s) => s.atmosphere);
   const settings = useNightwatchStore((s) => s.settings);
   const activePrompt = useNightwatchStore((s) => s.activePrompt);
   const activeDialogue = useNightwatchStore((s) => s.activeDialogue);
@@ -69,13 +80,17 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
   const shift = getShiftType(clock.minuteOfDay);
   const weatherLabel = formatWeatherLabel(weather.condition, clock.minuteOfDay);
   const onDutyCount = npcs.filter((n) => n.onDuty && n.activity !== 'off_duty').length;
+  const unreadMessagesCount = career.messages.filter((m) => !m.read).length;
   const warnings = settings.needReminders ? getNeedWarnings(player.needs) : [];
+  const panelSurface = settings.highContrastHud
+    ? 'border-amber-300/80 bg-[#05080f]/98'
+    : 'border-slate-700/80 bg-[#0b1018]/92';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-5">
       {/* Top Row: Left Clock/Location/Weather + Right Utility Controls */}
       <div className="flex items-start justify-between gap-4">
-        <div className="pointer-events-auto rounded border border-slate-700/80 bg-[#0b1018]/92 px-3.5 py-2.5 shadow-lg">
+        <div className={`pointer-events-auto rounded border px-3.5 py-2.5 shadow-lg ${panelSurface}`}>
           <div className="flex items-baseline gap-3">
             <span className="font-mono-tabular text-2xl font-semibold tracking-tight text-amber-300">
               {formatClockTime(clock.minuteOfDay)}
@@ -92,7 +107,20 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
             </span>
             <span aria-hidden="true">·</span>
             <span>{onDutyCount} Colleagues On Floor</span>
+            {unreadMessagesCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-300 font-medium">
+                  {unreadMessagesCount} Unread Msg{unreadMessagesCount > 1 ? 's' : ''}
+                </span>
+              </>
+            )}
           </div>
+          {settings.ambientAudioCaptions && atmosphere.lastAudioCaption && (
+            <div className="mt-1 text-[11px] font-mono-tabular text-sky-300">
+              {atmosphere.lastAudioCaption}
+            </div>
+          )}
           <div className="mt-2 flex items-center gap-1">
             <button
               type="button"
@@ -129,7 +157,7 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
         </div>
 
         {/* Top-Right Compact Utility Controls */}
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded border border-slate-700/80 bg-[#0b1018]/92 p-1.5 shadow-lg">
+        <div className={`pointer-events-auto flex flex-wrap items-center gap-1 rounded border p-1.5 shadow-lg ${panelSurface}`}>
           <button
             type="button"
             tabIndex={-1}
@@ -144,6 +172,21 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
           >
             <Users className="h-3.5 w-3.5" />
             <span>Roster</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Archive and Night Log"
+            title="Archive, Night Log & Colleague Stories"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              audioEngine.play('archive');
+              setActiveModal('archive');
+            }}
+            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            <span>Archive</span>
           </button>
           <button
             type="button"
@@ -174,6 +217,20 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
           >
             <Settings className="h-3.5 w-3.5" />
             <span>Settings</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Operations Field Manual"
+            title="Field Manual"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              audioEngine.play('click');
+              setActiveModal('manual');
+            }}
+            className="rounded p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            <BookOpen className="h-4 w-4" />
           </button>
           <button
             type="button"

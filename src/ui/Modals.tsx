@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { X, Download, Upload, Trash2 } from 'lucide-react';
+import { X, Download, Upload, Trash2, BookOpen, Archive } from 'lucide-react';
+import {
+  NIGHT_ATMOSPHERE_EVENTS,
+  NPC_STORY_BEATS,
+} from '../game/atmosphere/atmosphereSimulation';
 import { OfficeAudioEngine } from '../game/audio/audioEngine';
 import { formatNpcActivityLabel } from '../game/npc/npcSimulation';
 import { useNightwatchStore } from '../game/store';
@@ -66,7 +70,17 @@ export function PauseModal({ audioEngine }: ModalProps) {
             }}
             className="w-full rounded border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
           >
-            Graphics & Audio Settings
+            Graphics, Audio &amp; Accessibility
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.play('click');
+              setActiveModal('manual');
+            }}
+            className="w-full rounded border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+          >
+            Operations Field Manual
           </button>
           <button
             type="button"
@@ -94,10 +108,10 @@ export function SettingsModal({ audioEngine }: ModalProps) {
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060a]/85 p-4">
-      <div className="w-full max-w-lg rounded border border-slate-700 bg-[#0b1018] p-6 shadow-2xl">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded border border-slate-700 bg-[#0b1018] p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="font-display text-2xl font-bold tracking-wide text-slate-100">
-            Graphics & Audio Settings
+            Graphics, Audio &amp; Accessibility
           </h2>
           <button
             type="button"
@@ -284,6 +298,85 @@ export function SettingsModal({ audioEngine }: ModalProps) {
                 className="w-40 accent-amber-500"
               />
             </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-300">Sound Effects Volume</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.audio.sfxVolume}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    audio: { ...p.audio, sfxVolume: Number(e.target.value) },
+                  }))
+                }
+                className="w-40 accent-amber-500"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t border-slate-800 pt-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              Accessibility &amp; Comfort
+            </h3>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">High-Contrast HUD Borders</span>
+              <input
+                type="checkbox"
+                checked={settings.highContrastHud}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    highContrastHud: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300">UI Text Scale</span>
+              <div className="flex gap-1">
+                {(['normal', 'large'] as const).map((scale) => (
+                  <button
+                    key={scale}
+                    type="button"
+                    onClick={() =>
+                      updateSettings((p) => ({
+                        ...p,
+                        uiTextScale: scale,
+                      }))
+                    }
+                    className={`rounded px-2.5 py-1 text-xs capitalize cursor-pointer ${
+                      settings.uiTextScale === scale
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {scale}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">Ambient Audio &amp; Weather Captions</span>
+              <input
+                type="checkbox"
+                checked={settings.ambientAudioCaptions}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    ambientAudioCaptions: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
 
             <label className="flex items-center justify-between cursor-pointer">
               <span className="text-slate-300">Show Need Reminders</span>
@@ -586,6 +679,8 @@ export function ShiftRosterModal() {
   const npcs = useNightwatchStore((s) => s.npcs);
   const clock = useNightwatchStore((s) => s.clock);
   const weather = useNightwatchStore((s) => s.weather);
+  const career = useNightwatchStore((s) => s.career);
+  const operations = useNightwatchStore((s) => s.operations);
 
   if (activeModal !== 'roster') return null;
 
@@ -617,45 +712,330 @@ export function ShiftRosterModal() {
         </div>
 
         <div className="mt-4 divide-y divide-slate-800 rounded border border-slate-800 bg-[#090e15]">
-          {npcs.map((npc) => (
-            <div
-              key={npc.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-            >
-              <div>
-                <div className="font-semibold text-slate-100">
-                  {npc.name}{' '}
-                  <span className="font-normal text-slate-400">· {npc.role}</span>
+          {npcs.map((npc) => {
+            const opsProfile = operations.teamProfiles.find((p) => p.npcId === npc.id);
+            return (
+              <div
+                key={npc.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+              >
+                <div>
+                  <div className="font-semibold text-slate-100">
+                    {npc.name}{' '}
+                    <span className="font-normal text-slate-400">· {npc.role}</span>
+                  </div>
+                  <div className="mt-0.5 text-slate-400">
+                    Shift{' '}
+                    <span className="font-mono-tabular text-slate-300">
+                      {formatClockTime(npc.shiftStartMinute)}–{formatClockTime(npc.shiftEndMinute)}
+                    </span>{' '}
+                    · {npc.department} · Trust{' '}
+                    <span className="font-mono-tabular text-amber-300">{npc.trust}</span>
+                    {opsProfile && (
+                      <>
+                        {' '}
+                        · Load{' '}
+                        <span className="font-mono-tabular text-slate-200">
+                          {opsProfile.workload}%
+                        </span>{' '}
+                        · Morale{' '}
+                        <span className="font-mono-tabular text-emerald-300">
+                          {opsProfile.morale}%
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-0.5 text-slate-400">
-                  Shift{' '}
-                  <span className="font-mono-tabular text-slate-300">
-                    {formatClockTime(npc.shiftStartMinute)}–{formatClockTime(npc.shiftEndMinute)}
-                  </span>{' '}
-                  · {npc.department} · Trust{' '}
-                  <span className="font-mono-tabular text-amber-300">{npc.trust}</span>
-                </div>
-              </div>
 
-              <div className="text-right">
-                <div
-                  className={`font-medium ${
-                    npc.onDuty ? 'text-emerald-300' : 'text-slate-500'
-                  }`}
-                >
-                  {npc.onDuty ? formatNpcActivityLabel(npc) : 'Off Duty'}
+                <div className="text-right">
+                  <div
+                    className={`font-medium ${
+                      npc.onDuty ? 'text-emerald-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {npc.onDuty ? formatNpcActivityLabel(npc) : 'Off Duty'}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">{npc.deskLabel}</div>
                 </div>
-                <div className="mt-0.5 text-[11px] text-slate-500">{npc.deskLabel}</div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
-        <div className="mt-4 rounded border border-slate-800 bg-[#090e15] px-4 py-3 text-xs text-slate-300">
-          <div className="font-semibold text-slate-200">West Wing & Access Notes</div>
-          <p className="mt-1 text-slate-400">
-            Lobby card reader active for scheduled shift arrivals and departures. Server &amp; Evidence Vault racks operating at 19.4°C; Devon Reyes scheduled at 22:05 for #CHG-219 failover checks.
-          </p>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded border border-slate-800 bg-[#090e15] px-4 py-3 text-xs text-slate-300">
+            <div className="font-semibold text-slate-200">West Wing & Access Notes</div>
+            <p className="mt-1 text-slate-400">
+              Lobby card reader active for shift arrivals. Server &amp; Evidence Vault racks at 19.4°C; Devon scheduled at 22:05 for #CHG-219.
+            </p>
+          </div>
+          <div className="rounded border border-slate-800 bg-[#090e15] px-4 py-3 text-xs text-slate-300">
+            <div className="font-semibold text-slate-200">Department Trust & Posture</div>
+            <p className="mt-1 text-slate-400">
+              Posture <span className="font-mono-tabular text-teal-300">{career.company.securityPosture}/100</span> · SOC{' '}
+              <span className="font-mono-tabular text-slate-200">{career.reputation.socColleagues}</span> · IT Ops{' '}
+              <span className="font-mono-tabular text-slate-200">{career.reputation.itOperations}</span> · Business{' '}
+              <span className="font-mono-tabular text-slate-200">{career.reputation.businessUnits}</span>
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setActiveModal('none')}
+            className="rounded bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+          >
+            Close [Esc]
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ArchiveModal() {
+  const activeModal = useNightwatchStore((s) => s.activeModal);
+  const setActiveModal = useNightwatchStore((s) => s.setActiveModal);
+  const atmosphere = useNightwatchStore((s) => s.atmosphere);
+  const npcs = useNightwatchStore((s) => s.npcs);
+  const toggleOptionalMystery = useNightwatchStore((s) => s.toggleOptionalMystery);
+
+  if (activeModal !== 'archive') return null;
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060a]/85 p-4">
+      <div
+        data-testid="archive-modal"
+        className="w-full max-w-3xl max-h-[88vh] overflow-y-auto rounded border border-slate-700 bg-[#0b1018] p-6 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <Archive className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="font-display text-2xl font-bold tracking-wide text-slate-100">
+                Operations Archive, Night Log &amp; Colleague Stories
+              </h2>
+              <p className="text-xs text-slate-400">
+                East Wing Archive Lounge records, overnight facility cues, and optional historical notes.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Close Archive"
+            onClick={() => setActiveModal('none')}
+            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          {/* Night Atmosphere Event Log */}
+          <div className="rounded border border-slate-800 bg-[#090e15] p-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              Overnight Atmosphere Log ({atmosphere.eventLog.length}/{NIGHT_ATMOSPHERE_EVENTS.length})
+            </h3>
+            <div className="mt-2.5 space-y-2 max-h-56 overflow-y-auto pr-1">
+              {atmosphere.eventLog.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No overnight ambient events logged yet. Listen across the shift as HVAC cycles and harbor weather unfold.
+                </p>
+              ) : (
+                atmosphere.eventLog.map((entry) => (
+                  <div key={`${entry.id}-${entry.day}-${entry.timestamp}`} className="rounded border border-slate-800/80 bg-[#0c121b] p-2.5 text-xs">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span className="font-mono-tabular text-amber-300">
+                        Day {entry.day} · {entry.timestamp}
+                      </span>
+                      <span>{entry.category}</span>
+                    </div>
+                    <div className="mt-0.5 font-semibold text-slate-100">{entry.title}</div>
+                    <p className="mt-0.5 text-slate-400 leading-relaxed">{entry.description}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* NPC Stories Journal */}
+          <div className="rounded border border-slate-800 bg-[#090e15] p-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              Colleague Stories ({atmosphere.completedStoryIds.length}/{NPC_STORY_BEATS.length} Heard)
+            </h3>
+            <div className="mt-2.5 space-y-2 max-h-56 overflow-y-auto pr-1">
+              {NPC_STORY_BEATS.map((beat) => {
+                const npc = npcs.find((n) => n.id === beat.npcId);
+                const heard = atmosphere.completedStoryIds.includes(beat.id);
+                const eligible = (npc?.trust ?? 0) >= beat.minTrust;
+                return (
+                  <div
+                    key={beat.id}
+                    className={`rounded border p-2.5 text-xs ${
+                      heard
+                        ? 'border-emerald-500/35 bg-emerald-950/20'
+                        : 'border-slate-800/80 bg-[#0c121b]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-100">
+                        {npc?.name ?? beat.npcId} — {beat.title}
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-slate-400">
+                        {heard ? 'Recorded' : eligible ? 'Ready in Talk' : `Trust ${beat.minTrust}+`}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-slate-400">
+                      {heard ? beat.storyText : `Check in with ${npc?.name ?? 'colleague'} in person to hear this story.`}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Optional Mystery Thread */}
+        <div className="mt-4 rounded border border-slate-800 bg-[#090e15] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                Optional Mystery Thread — Meridian-04 Legacy Audit
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Strictly optional lore thread spanning the Archive Lounge, Server Vault Terminal, and Executive Suite Console.
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={atmosphere.optionalMysteryEnabled}
+                onChange={(e) => toggleOptionalMystery(e.target.checked)}
+                className="h-4 w-4 accent-sky-400"
+              />
+              <span>Enable Optional Mystery</span>
+            </label>
+          </div>
+
+          {atmosphere.optionalMysteryEnabled ? (
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {atmosphere.mysteryClues.map((clue) => (
+                <div
+                  key={clue.id}
+                  className={`rounded border p-3 text-xs ${
+                    clue.discovered
+                      ? 'border-sky-500/40 bg-sky-950/20'
+                      : 'border-slate-800 bg-[#0c121b]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-mono-tabular text-[11px]">
+                    <span className="text-sky-300 font-semibold">{clue.code}</span>
+                    <span className="text-slate-400">{clue.discovered ? `Day ${clue.discoveredDay}` : 'Undiscovered'}</span>
+                  </div>
+                  <div className="mt-1 font-semibold text-slate-100">
+                    {clue.discovered ? clue.title : clue.sourceLabel}
+                  </div>
+                  <p className="mt-1 text-slate-400 leading-relaxed">
+                    {clue.discovered
+                      ? clue.summary
+                      : `Inspect the ${clue.sourceLabel} during a shift to uncover this optional ledger note.`}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500">
+              Optional mystery clues are hidden. Re-enable anytime if you want to explore the 1994 Meridian-04 archive records.
+            </p>
+          )}
+
+          {atmosphere.mysteryResolved && (
+            <div className="mt-3 rounded border border-emerald-500/40 bg-emerald-950/25 px-3 py-2 text-xs text-emerald-200">
+              Meridian-04 Legacy Audit Complete: All three archive records correlated with zero security impact to Asterion production.
+            </div>
+          )}
+        </div>
+
+        <div className="mt-5 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setActiveModal('none')}
+            className="rounded bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+          >
+            Close [Esc]
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function FieldManualModal() {
+  const activeModal = useNightwatchStore((s) => s.activeModal);
+  const setActiveModal = useNightwatchStore((s) => s.setActiveModal);
+
+  if (activeModal !== 'manual') return null;
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060a]/85 p-4">
+      <div
+        data-testid="field-manual-modal"
+        className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded border border-slate-700 bg-[#0b1018] p-6 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <BookOpen className="h-5 w-5 text-amber-400" />
+            <h2 className="font-display text-2xl font-bold tracking-wide text-slate-100">
+              NIGHTWATCH Operations Field Manual
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label="Close Field Manual"
+            onClick={() => setActiveModal('none')}
+            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4 text-xs leading-relaxed text-slate-300">
+          <section className="rounded border border-slate-800 bg-[#090e15] p-3.5">
+            <h3 className="font-semibold uppercase tracking-wider text-amber-300">
+              1. Office Navigation &amp; Controls
+            </h3>
+            <p className="mt-1 text-slate-300">
+              Use <span className="font-mono-tabular text-slate-100">WASD</span> or Arrow keys to walk across all seven office areas (SOC Floor, North Corridor, Pantry, Server Vault, Briefing &amp; Lobby Wing, Executive Suite, and Operations Archive Lounge). Hold <span className="font-mono-tabular text-slate-100">Shift</span> to walk briskly, press <span className="font-mono-tabular text-slate-100">E</span> to interact with stations or colleagues, <span className="font-mono-tabular text-slate-100">1–3</span> for dialogue replies, <span className="font-mono-tabular text-slate-100">M</span> to mute audio, and <span className="font-mono-tabular text-slate-100">Esc</span> to stand up or pause.
+            </p>
+          </section>
+
+          <section className="rounded border border-slate-800 bg-[#090e15] p-3.5">
+            <h3 className="font-semibold uppercase tracking-wider text-emerald-300">
+              2. Daily Rhythm &amp; Needs
+            </h3>
+            <p className="mt-1 text-slate-300">
+              Balance Energy, Focus, Thirst, Hunger, Bladder, and Stress at the East Pantry (coffee, herbal tea, water dispenser, snack cooler), North Corridor Restroom, and SOC Lounge Sofa. Over-reliance on coffee adds diminishing focus returns and mild jitter stress — herbal tea and short sofa breaks keep late-night shifts steady.
+            </p>
+          </section>
+
+          <section className="rounded border border-slate-800 bg-[#090e15] p-3.5">
+            <h3 className="font-semibold uppercase tracking-wider text-sky-300">
+              3. Defensive SOC Workflow &amp; Career Progression
+            </h3>
+            <p className="mt-1 text-slate-300">
+              Sit at Workstation #01 to inspect raw telemetry events, pin forensic evidence, record investigation hypotheses, correlate multi-stage threats into Incidents, and check Asset Registry criticality &amp; change tickets (like #CHG-219) before isolating shared infrastructure. Complete shift handovers, performance evaluations, specialist tracks, projects, and executive governance charters to rise from Junior SOC Analyst to Director of Cybersecurity.
+            </p>
+          </section>
+
+          <section className="rounded border border-slate-800 bg-[#090e15] p-3.5">
+            <h3 className="font-semibold uppercase tracking-wider text-slate-200">
+              4. Offline Privacy, Accessibility &amp; Portable Saves
+            </h3>
+            <p className="mt-1 text-slate-300">
+              All simulation, audio synthesis, and IndexedDB persistence run 100% locally in your browser with automatic v1–v9 save schema migration and JSON export/import. Visit Settings anytime to enable High-Contrast HUD, Large UI Text Scale, Ambient Audio Captions, or Reduced Motion.
+            </p>
+          </section>
         </div>
 
         <div className="mt-5 flex justify-end">

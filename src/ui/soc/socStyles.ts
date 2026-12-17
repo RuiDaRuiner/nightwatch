@@ -12,7 +12,15 @@ export type SocTabId =
   | 'incidents'
   | 'reports'
   | 'events'
-  | 'assets';
+  | 'assets'
+  | 'messages'
+  | 'calendar'
+  | 'team'
+  | 'projects'
+  | 'specializations'
+  | 'career'
+  | 'executive'
+  | 'company';
 
 export function severityBadgeClass(severity: AlertSeverity): string {
   switch (severity) {

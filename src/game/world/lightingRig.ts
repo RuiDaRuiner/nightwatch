@@ -17,6 +17,7 @@ export interface LightingRig {
 const _nightBg = new THREE.Color(0x060910);
 const _dayBg = new THREE.Color(0x28384c);
 const _stormBg = new THREE.Color(0x0b121d);
+const _fogBg = new THREE.Color(0x1b2736);
 const _currentBg = new THREE.Color();
 
 const _nightHemiSky = new THREE.Color(0x3a5278);
@@ -61,7 +62,7 @@ export function createOfficeLightingRig(
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 36;
     keyLight.shadow.camera.left = -18;
-    keyLight.shadow.camera.right = 12;
+    keyLight.shadow.camera.right = 18;
     keyLight.shadow.camera.top = 14;
     keyLight.shadow.camera.bottom = -14;
     keyLight.shadow.bias = -0.0005;
@@ -69,7 +70,7 @@ export function createOfficeLightingRig(
   }
   scene.add(keyLight);
 
-  // Localized pools of office lighting (capped at 5 PointLights)
+  // Localized pools of office lighting
   const playerDeskLamp = new THREE.PointLight(0xfbbf24, 2.2, 6.5, 1.8);
   playerDeskLamp.position.set(-6.1, 1.35, -4.05);
   scene.add(playerDeskLamp);
@@ -90,6 +91,10 @@ export function createOfficeLightingRig(
   westWingLight.position.set(-12.2, 2.75, -0.5);
   scene.add(westWingLight);
 
+  const eastWingLight = new THREE.PointLight(0xfde68a, 1.5, 10.0, 1.65);
+  eastWingLight.position.set(12.2, 2.75, -0.5);
+  scene.add(eastWingLight);
+
   const updateForTimeOfDay = (
     minuteOfDay: number,
     elapsedSec: number,
@@ -102,7 +107,9 @@ export function createOfficeLightingRig(
     const daylight = Math.max(0, rawDaylight * (1 - stormDim));
 
     _currentBg.copy(_nightBg).lerp(_dayBg, daylight);
-    if (weather && weather.intensity > 0.4) {
+    if (weather?.condition === 'Harbor Fog') {
+      _currentBg.lerp(_fogBg, 0.48);
+    } else if (weather && weather.intensity > 0.4) {
       _currentBg.lerp(_stormBg, weather.intensity * 0.35);
     }
 
@@ -111,13 +118,16 @@ export function createOfficeLightingRig(
     }
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(_currentBg);
-      const baseFog = THREE.MathUtils.lerp(0.024, 0.011, daylight);
-      scene.fog.density = baseFog + (weather ? weather.intensity * 0.006 : 0);
+      const baseFog = THREE.MathUtils.lerp(0.022, 0.011, daylight);
+      const harborExtra = weather?.condition === 'Harbor Fog' ? 0.012 : 0;
+      scene.fog.density = baseFog + (weather ? weather.intensity * 0.006 : 0) + harborExtra;
     }
 
     if (skylineMat) {
       _skyWorkTint.copy(_skyNightTint).lerp(_skyDayTint, daylight);
-      if (weather && weather.intensity > 0.3) {
+      if (weather?.condition === 'Harbor Fog') {
+        _skyWorkTint.lerp(_fogBg, 0.45);
+      } else if (weather && weather.intensity > 0.3) {
         _skyWorkTint.lerp(_skyStormTint, weather.intensity * 0.45);
       }
       skylineMat.color.copy(_skyWorkTint);
@@ -152,6 +162,7 @@ export function createOfficeLightingRig(
     corridorLight.intensity = THREE.MathUtils.lerp(1.1, 1.8, rawDaylight) * corridorMod;
     pantryLight.intensity = THREE.MathUtils.lerp(1.6, 2.1, rawDaylight);
     westWingLight.intensity = THREE.MathUtils.lerp(1.25, 1.85, rawDaylight);
+    eastWingLight.intensity = THREE.MathUtils.lerp(1.35, 1.9, rawDaylight);
     playerDeskLamp.intensity = THREE.MathUtils.lerp(2.4, 0.9, rawDaylight);
     marcusDeskLamp.intensity = THREE.MathUtils.lerp(2.1, 0.8, rawDaylight);
 

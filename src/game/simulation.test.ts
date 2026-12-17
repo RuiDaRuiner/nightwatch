@@ -66,13 +66,67 @@ import {
   stepWeatherSimulation,
 } from './weather/weatherSimulation';
 import {
+  CAREER_RANKS,
+  applyDimensionDelta,
+  applyMessageReply,
+  applyShiftHandover,
+  createInitialCareerState,
+  evaluatePlayerPerformance,
+  stepCareerSimulation,
+} from './career/careerSimulation';
+import {
+  createInitialOperationsState,
+  delegateAlertToNpc,
+  getAvailableBudgetK,
+  mentorTeamMember,
+  startSecurityProject,
+  stepOperationsSimulation,
+  updateBudgetReserve,
+} from './operations/operationsSimulation';
+import {
+  analyzeForensicArtifact,
+  attestGrcComplianceControl,
+  blockThreatIntelIndicator,
+  createInitialSpecializationsState,
+  registerCapturedSnapshot,
+  remediateCloudPostureFinding,
+  remediateVulnerability,
+  runThreatHuntQuery,
+  tuneDetectionRulePrecision,
+} from './specializations/specializationsSimulation';
+import {
+  adoptEnterpriseStrategyCharter,
+  createInitialEndgameState,
+  createNewGamePlusCarryover,
+  issueMajorGovernanceBriefing,
+  stepEndgameSimulation,
+  updateSocManagementPolicy,
+} from './endgame/endgameSimulation';
+import {
   CURRENT_SAVE_SCHEMA_VERSION,
   DEFAULT_SETTINGS,
   migrateSaveData,
   parseImportedSave,
   serializeSaveForExport,
 } from '../persistence/saveSystem';
-import { SaveGame, SaveGameV1, SaveGameV2, SaveGameV3 } from './types';
+import {
+  completeNpcStoryBeat,
+  createInitialAtmosphereState,
+  discoverMysteryClue,
+  getAvailableNpcStoryBeat,
+  stepAtmosphereSimulation,
+} from './atmosphere/atmosphereSimulation';
+import {
+  SaveGame,
+  SaveGameV1,
+  SaveGameV2,
+  SaveGameV3,
+  SaveGameV4,
+  SaveGameV5,
+  SaveGameV6,
+  SaveGameV7,
+  SaveGameV8,
+} from './types';
 
 test('simulation clock advances across midnight and calculates shift/daylight', () => {
   let clock = createInitialClock();
@@ -406,11 +460,11 @@ test('Phase 4 correlation, hypotheses, defensive response, blast radius, and PIR
   assert.ok(timeline.some((t) => t.kind === 'Lifecycle'));
 });
 
-test('save v4 export/import and v1/v2/v3 -> v4 migrations normalize Phase 4 SOC state cleanly', () => {
-  const sampleV4: SaveGame = {
+test('save v9 export/import and v1..v8 -> v9 migrations normalize Phase 9 state cleanly', () => {
+  const sampleV9: SaveGame = {
     schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
     slotId: 'slot_1',
-    label: 'Night Shift 4',
+    label: 'Night Shift 9',
     savedAtIso: '2026-12-16T22:15:00.000Z',
     seed: 1042,
     clock: createInitialClock(),
@@ -429,18 +483,32 @@ test('save v4 export/import and v1/v2/v3 -> v4 migrations normalize Phase 4 SOC 
     },
     npcs: createInitialNpcs(),
     soc: createInitialSocState(),
+    career: createInitialCareerState('Elena Cross'),
+    operations: createInitialOperationsState(),
+    specializations: createInitialSpecializationsState(),
+    endgame: createInitialEndgameState(),
+    atmosphere: createInitialAtmosphereState(),
     settings: DEFAULT_SETTINGS,
   };
 
-  const json = serializeSaveForExport(sampleV4);
+  const json = serializeSaveForExport(sampleV9);
   const restored = parseImportedSave(json);
   assert.equal(restored.player.name, 'Elena Cross');
-  assert.equal(restored.schemaVersion, 4);
+  assert.equal(restored.schemaVersion, 9);
   assert.equal(restored.npcs.length, 4);
-  assert.equal(restored.soc.assets.length, sampleV4.soc.assets.length);
+  assert.equal(restored.soc.assets.length, sampleV9.soc.assets.length);
   assert.ok(Array.isArray(restored.soc.isolatedAssetIds));
+  assert.equal(restored.career.rankId, 'junior_analyst');
+  assert.ok(restored.career.messages.length >= 2);
+  assert.equal(restored.operations.teamProfiles.length, 4);
+  assert.equal(restored.operations.projects.length, 4);
+  assert.equal(restored.specializations.hunts.length, 4);
+  assert.equal(restored.specializations.grcControls.length, 3);
+  assert.equal(restored.endgame.strategies.length, 3);
+  assert.equal(restored.atmosphere.mysteryClues.length, 3);
+  assert.equal(restored.settings.uiTextScale, 'normal');
 
-  // Test v1 -> v4 migration
+  // Test v1 -> v9 migration
   const legacyV1: SaveGameV1 = {
     schemaVersion: 1,
     slotId: 'slot_legacy',
@@ -448,8 +516,8 @@ test('save v4 export/import and v1/v2/v3 -> v4 migrations normalize Phase 4 SOC 
     savedAtIso: '2026-12-16T22:05:00.000Z',
     seed: 1998,
     clock: createInitialClock(),
-    player: sampleV4.player,
-    npc: { ...sampleV4.npcs[0], trust: 81 },
+    player: sampleV9.player,
+    npc: { ...sampleV9.npcs[0], trust: 81 },
     alerts: [
       {
         id: 'ALRT-4018',
@@ -467,13 +535,17 @@ test('save v4 export/import and v1/v2/v3 -> v4 migrations normalize Phase 4 SOC 
     settings: DEFAULT_SETTINGS,
   };
   const migratedV1 = migrateSaveData(legacyV1);
-  assert.equal(migratedV1.schemaVersion, 4);
+  assert.equal(migratedV1.schemaVersion, 9);
   assert.equal(migratedV1.npcs[0].trust, 81);
+  assert.equal(migratedV1.operations.projects.length, 4);
+  assert.equal(migratedV1.specializations.detectionRules.length, 4);
+  assert.equal(migratedV1.endgame.ngPlusCycle, 0);
+  assert.equal(migratedV1.atmosphere.optionalMysteryEnabled, true);
   const migrated4018 = migratedV1.soc.alerts.find((a) => a.id === 'ALRT-4018');
   assert.equal(migrated4018?.status, 'Closed');
   assert.equal(migrated4018?.analystNote, 'Verified CHG-219');
 
-  // Test v2 -> v4 migration
+  // Test v2 -> v9 migration
   const legacyV2: SaveGameV2 = {
     schemaVersion: 2,
     slotId: 'slot_v2',
@@ -481,22 +553,445 @@ test('save v4 export/import and v1/v2/v3 -> v4 migrations normalize Phase 4 SOC 
     savedAtIso: '2026-12-16T22:10:00.000Z',
     seed: 2024,
     clock: createInitialClock(),
-    player: sampleV4.player,
-    npc: { ...sampleV4.npcs[0], trust: 74, coffeeCount: 3 },
-    soc: sampleV4.soc,
+    player: sampleV9.player,
+    npc: { ...sampleV9.npcs[0], trust: 74, coffeeCount: 3 },
+    soc: sampleV9.soc,
     settings: DEFAULT_SETTINGS,
   };
   const migratedV2 = migrateSaveData(legacyV2);
-  assert.equal(migratedV2.schemaVersion, 4);
+  assert.equal(migratedV2.schemaVersion, 9);
   assert.equal(migratedV2.npcs.length, 4);
   assert.equal(migratedV2.npcs[0].trust, 74);
 
-  // Test v3 -> v4 migration
+  // Test v3 -> v9 migration
   const legacyV3: SaveGameV3 = {
-    ...sampleV4,
     schemaVersion: 3,
+    slotId: sampleV9.slotId,
+    label: sampleV9.label,
+    savedAtIso: sampleV9.savedAtIso,
+    seed: sampleV9.seed,
+    clock: sampleV9.clock,
+    weather: sampleV9.weather,
+    player: sampleV9.player,
+    npcs: sampleV9.npcs,
+    soc: sampleV9.soc,
+    settings: sampleV9.settings,
   };
   const migratedV3 = migrateSaveData(legacyV3);
-  assert.equal(migratedV3.schemaVersion, 4);
+  assert.equal(migratedV3.schemaVersion, 9);
   assert.ok(Array.isArray(migratedV3.soc.triggeredStage2Keys));
+
+  // Test v4 -> v9 migration
+  const legacyV4: SaveGameV4 = {
+    ...legacyV3,
+    schemaVersion: 4,
+  };
+  const migratedV4 = migrateSaveData(legacyV4);
+  assert.equal(migratedV4.schemaVersion, 9);
+  assert.equal(migratedV4.career.company.name, 'Asterion Technologies');
+
+  // Test v5 -> v9 migration
+  const legacyV5: SaveGameV5 = {
+    ...legacyV3,
+    schemaVersion: 5,
+    career: sampleV9.career,
+  };
+  const migratedV5 = migrateSaveData(legacyV5);
+  assert.equal(migratedV5.schemaVersion, 9);
+  assert.equal(migratedV5.operations.budget.quarterlyTotalK, 180);
+
+  // Test v6 -> v9 migration
+  const legacyV6: SaveGameV6 = {
+    ...legacyV5,
+    schemaVersion: 6,
+    operations: sampleV9.operations,
+  };
+  const migratedV6 = migrateSaveData(legacyV6);
+  assert.equal(migratedV6.schemaVersion, 9);
+  assert.equal(migratedV6.specializations.intelIndicators.length, 3);
+
+  // Test v7 -> v9 migration
+  const legacyV7: SaveGameV7 = {
+    ...legacyV6,
+    schemaVersion: 7,
+    specializations: sampleV9.specializations,
+  };
+  const migratedV7 = migrateSaveData(legacyV7);
+  assert.equal(migratedV7.schemaVersion, 9);
+  assert.equal(migratedV7.endgame.managementPolicy.coverageStrategy, 'Balanced Watch');
+
+  // Test v8 -> v9 migration
+  const legacyV8: SaveGameV8 = {
+    ...legacyV7,
+    schemaVersion: 8,
+    endgame: sampleV9.endgame,
+  };
+  const migratedV8 = migrateSaveData(legacyV8);
+  assert.equal(migratedV8.schemaVersion, 9);
+  assert.equal(migratedV8.atmosphere.mysteryClues.length, 3);
+  assert.equal(migratedV8.settings.highContrastHud, false);
 });
+
+test('Phase 5 career messages, shift handover, evaluations, and promotions function coherently', () => {
+  let career = createInitialCareerState('Alex Mercer');
+  let npcs = createInitialNpcs();
+  let soc = createInitialSocState();
+
+  assert.equal(career.rankId, 'junior_analyst');
+  assert.ok(career.messages.some((m) => !m.read));
+
+  // Reply to Devon's #CHG-219 message and confirm trust + IT Ops reputation increase
+  const devonBefore = npcs.find((n) => n.id === 'npc_devon')?.trust ?? 0;
+  const repBefore = career.reputation.itOperations;
+  const msgRes = applyMessageReply(career, npcs, 'MSG-102', 'devon_sync', 1, '22:08');
+  career = msgRes.career;
+  npcs = msgRes.npcs;
+  assert.ok((npcs.find((n) => n.id === 'npc_devon')?.trust ?? 0) > devonBefore);
+  assert.ok(career.reputation.itOperations > repBefore);
+  assert.equal(career.messages.find((m) => m.id === 'MSG-102')?.repliedChoiceId, 'devon_sync');
+
+  // Step career simulation past 35 mins -> Finance stakeholder check-in message arrives
+  const stepRes = stepCareerSimulation(career, soc, 40, 1, 22 * 60 + 40);
+  career = stepRes.career;
+  assert.equal(stepRes.newMessages.length, 1);
+  assert.equal(stepRes.newMessages[0].category, 'Stakeholder');
+
+  // Generate a PIR report and complete a thorough shift handover -> eligible for promotion to SOC Analyst
+  const incRes = createIncidentFromAlert(soc, 'ALRT-4020', 'Alex Mercer', 25, 22 * 60 + 25);
+  soc = incRes.soc;
+  assert.ok(incRes.incident);
+  soc = generateIncidentReport(soc, incRes.incident.id, 'Alex Mercer', '23:10', {
+    rootCause: 'Unauthorized PowerShell download cradle on AST-FIN-WK14.',
+    lessonsLearned: 'Correlate process creation with DNS beacons prior to isolation.',
+  });
+
+  const handoverRes = applyShiftHandover(
+    career,
+    soc,
+    npcs,
+    'Alex Mercer',
+    1,
+    '05:45',
+    'Verified #CHG-219 benign window, generated PIR for AST-FIN-WK14, and documented open items.',
+  );
+  career = handoverRes.career;
+  npcs = handoverRes.npcs;
+  assert.equal(handoverRes.handover.qualityVerdict, 'Thorough');
+  assert.ok(career.messages.some((m) => m.senderName === 'Priya Nair'));
+
+  // Boost dimensions to meet SOC Analyst threshold and run performance evaluation
+  career = {
+    ...career,
+    dimensions: {
+      triageJudgment: 68,
+      evidenceHandling: 66,
+      responseAppropriateness: 65,
+      documentation: 68,
+      collaboration: 67,
+      businessAwareness: 65,
+    },
+  };
+  const evalRes = evaluatePlayerPerformance(career, soc, npcs, 1, 2, '23:15');
+  assert.equal(evalRes.promotedTo, 'soc_analyst');
+  assert.equal(evalRes.career.rankId, 'soc_analyst');
+  assert.equal(evalRes.career.reviews.length, 1);
+});
+
+test('Phase 6 team delegation, mentoring, multi-week security projects, budget trade-offs, and expansion', () => {
+  let ops = createInitialOperationsState();
+  let soc = createInitialSocState();
+  let npcs = createInitialNpcs();
+  let career = createInitialCareerState('Alex Mercer');
+
+  const initialAvailableK = getAvailableBudgetK(ops.budget);
+  assert.equal(initialAvailableK, 70);
+
+  // Delegate ALRT-4020 to Priya -> workload rises, alert assigned
+  const priyaBefore = ops.teamProfiles.find((p) => p.npcId === 'npc_priya')!;
+  const delRes = delegateAlertToNpc(
+    ops,
+    soc,
+    npcs,
+    career,
+    'ALRT-4020',
+    'npc_priya',
+    'Alex Mercer',
+    1,
+    '22:15',
+  );
+  assert.equal(delRes.error, undefined);
+  ops = delRes.ops;
+  soc = delRes.soc;
+  career = delRes.career;
+  const priyaAfter = ops.teamProfiles.find((p) => p.npcId === 'npc_priya')!;
+  assert.equal(priyaAfter.assignedAlertId, 'ALRT-4020');
+  assert.ok(priyaAfter.workload > priyaBefore.workload);
+  assert.equal(soc.alerts.find((a) => a.id === 'ALRT-4020')?.owner, 'Priya Nair');
+
+  // Mentor Marcus -> skill & morale increase, workload decreases
+  const marcusBefore = ops.teamProfiles.find((p) => p.npcId === 'npc_marcus')!;
+  const mentorRes = mentorTeamMember(ops, npcs, career, 'npc_marcus', 1, '22:18');
+  assert.equal(mentorRes.error, undefined);
+  ops = mentorRes.ops;
+  npcs = mentorRes.npcs;
+  career = mentorRes.career;
+  const marcusAfter = ops.teamProfiles.find((p) => p.npcId === 'npc_marcus')!;
+  assert.equal(marcusAfter.skillLevel, marcusBefore.skillLevel + 3);
+  assert.equal(marcusAfter.morale, marcusBefore.morale + 7);
+  assert.equal(marcusAfter.mentoredToday, true);
+
+  // Boost training reserve (+5k -> $30k) and fund PRJ-02 (Alert Noise Reduction, $30k, 2 shifts)
+  ops = updateBudgetReserve(ops, 'trainingReserveK', 5);
+  assert.equal(ops.budget.trainingReserveK, 30);
+  const prjRes = startSecurityProject(ops, npcs, career, 'PRJ-02', 'npc_elena', 1, '22:20');
+  assert.equal(prjRes.error, undefined);
+  ops = prjRes.ops;
+  career = prjRes.career;
+  assert.equal(getAvailableBudgetK(ops.budget), 35);
+  assert.equal(ops.projects.find((p) => p.id === 'PRJ-02')?.status, 'Active');
+
+  // Step operations across 2 shifts -> delegated alert finishes, PRJ-02 completes (Low alert noise), Day 2 expansion onboards AST-ANL-GW01
+  const postureBefore = career.company.securityPosture;
+  const step1 = stepOperationsSimulation(ops, soc, npcs, career, 200, 1, '01:20', true);
+  ops = step1.ops;
+  soc = step1.soc;
+  career = step1.career;
+
+  const step2 = stepOperationsSimulation(ops, soc, npcs, career, 500, 2, '06:20', true);
+  ops = step2.ops;
+  soc = step2.soc;
+  career = step2.career;
+
+  assert.equal(ops.teamProfiles.find((p) => p.npcId === 'npc_priya')?.assignedAlertId, null);
+  assert.ok(
+    soc.alerts.find((a) => a.id === 'ALRT-4020')?.analystNote.includes('Priya Nair'),
+    'delegated alert should contain analyst triage note',
+  );
+  assert.equal(ops.projects.find((p) => p.id === 'PRJ-02')?.status, 'Completed');
+  assert.equal(career.company.alertNoiseLevel, 'Low');
+  assert.ok(career.company.securityPosture > postureBefore);
+  assert.ok(
+    soc.assets.some((a) => a.id === 'AST-ANL-GW01'),
+    'Day 2 enterprise expansion should register AST-ANL-GW01 in asset inventory',
+  );
+});
+
+test('Phase 7 specialist tracks, hunting, forensics, detection tuning, threat intel, cloud, vulns, and GRC work end-to-end', () => {
+  let specs = createInitialSpecializationsState();
+  let soc = createInitialSocState();
+  let career = createInitialCareerState('Alex Mercer');
+  career = { ...career, specialization: 'Threat Hunting' };
+
+  // Specialist bonus on Threat Hunting boosts triageJudgment & evidenceHandling by +1 extra
+  const boosted = applyDimensionDelta(
+    career.dimensions,
+    { triageJudgment: 2, evidenceHandling: 2 },
+    career.specialization,
+  );
+  assert.equal(boosted.triageJudgment, career.dimensions.triageJudgment + 3);
+
+  // 1. Threat Hunting query matches PowerShell event in initial telemetry
+  const huntRes = runThreatHuntQuery(specs, soc, career, 'HNT-01', 'powershell', 1, '22:25');
+  specs = huntRes.specs;
+  career = huntRes.career;
+  assert.ok(huntRes.matchedCount >= 1);
+  assert.equal(specs.hunts.find((h) => h.id === 'HNT-01')?.status, 'Investigated');
+
+  // 2. Digital Forensics extracts clues and appends to linked ALRT-4020 + snapshot registration
+  const foreRes = analyzeForensicArtifact(specs, soc, career, 'FOR-101', 1, '22:28');
+  assert.equal(foreRes.error, undefined);
+  specs = foreRes.specs;
+  soc = foreRes.soc;
+  career = foreRes.career;
+  assert.ok(
+    soc.alerts.find((a) => a.id === 'ALRT-4020')?.analystNote.includes('[Forensics FOR-101]'),
+  );
+  specs = registerCapturedSnapshot(specs, 'AST-DB-CORE01', '22:30');
+  assert.ok(specs.forensics.some((f) => f.assetId === 'AST-DB-CORE01'));
+
+  // 3. Detection Engineering rule tuning improves precision & lowers alert noise
+  const tuneRes = tuneDetectionRulePrecision(specs, career, 'RULE-03', 1, '22:32');
+  specs = tuneRes.specs;
+  career = tuneRes.career;
+  assert.equal(specs.detectionRules.find((r) => r.id === 'RULE-03')?.tuned, true);
+  assert.equal(career.company.alertNoiseLevel, 'Low');
+
+  // 4. Threat Intelligence IOC block propagates to soc.blockedIndicators
+  const intelRes = blockThreatIntelIndicator(specs, soc, career, 'IOC-01', 1, '22:34');
+  specs = intelRes.specs;
+  soc = intelRes.soc;
+  career = intelRes.career;
+  assert.ok(soc.blockedIndicators.includes('185.220.101.44 (AS-FRA-HOST)'));
+
+  // 5. Cloud SecOps remediation raises posture
+  const postureBeforeCloud = career.company.securityPosture;
+  const cloudRes = remediateCloudPostureFinding(specs, career, 'CLD-01', 1, '22:36');
+  specs = cloudRes.specs;
+  career = cloudRes.career;
+  assert.ok(career.company.securityPosture > postureBeforeCloud);
+
+  // 6. Vulnerability Management virtual mitigation & 7. GRC compliance attestation
+  const vulnRes = remediateVulnerability(specs, career, 'VLN-01', 'mitigate', 1, '22:38');
+  specs = vulnRes.specs;
+  career = vulnRes.career;
+  assert.equal(specs.vulnerabilities.find((v) => v.id === 'VLN-01')?.status, 'Mitigated');
+
+  const confBeforeGrc = career.company.stakeholderConfidence;
+  const grcRes = attestGrcComplianceControl(specs, career, 'GRC-01', 1, '22:40');
+  specs = grcRes.specs;
+  career = grcRes.career;
+  assert.equal(specs.grcControls.find((g) => g.id === 'GRC-01')?.status, 'Attested');
+  assert.ok(career.company.stakeholderConfidence > confBeforeGrc);
+  assert.ok(specs.specialistPoints >= 70);
+});
+
+test('Phase 8 executive ranks, expanded scenarios, management policy, governance, endless ops, and New Game+', () => {
+  assert.equal(CAREER_RANKS[CAREER_RANKS.length - 1].id, 'director_of_cybersecurity');
+
+  let soc = createInitialSocState();
+  // Step through 58 minutes so expanded Phase 8 scenarios spawn cleanly
+  soc = stepSocSimulation(soc, 45, 22 * 60 + 45, 1998).soc;
+  soc = stepSocSimulation(soc, 58, 22 * 60 + 58, 1998).soc;
+  assert.ok(
+    soc.alerts.some((a) => a.scenarioKey === 'cicd_supply_chain_secret'),
+    'expanded CI/CD supply-chain scenario should trigger',
+  );
+  assert.ok(
+    soc.alerts.some((a) => a.scenarioKey === 'oauth_consent_campaign'),
+    'expanded OAuth consent scenario should trigger',
+  );
+
+  let endgame = createInitialEndgameState();
+  let ops = createInitialOperationsState();
+  let career = createInitialCareerState('Alex Mercer');
+  career = { ...career, specialization: 'Detection Engineering' };
+  let specs = { ...createInitialSpecializationsState(), specialistPoints: 80 };
+
+  // 1. SOC Management staffing policy shifts workload
+  const marcusLoadBefore = ops.teamProfiles.find((t) => t.npcId === 'npc_marcus')!.workload;
+  const polRes = updateSocManagementPolicy(
+    endgame,
+    ops,
+    career,
+    { coverageStrategy: 'Surge Containment', autoDedupEnabled: true },
+    1,
+    '23:00',
+  );
+  endgame = polRes.endgame;
+  ops = polRes.ops;
+  career = polRes.career;
+  assert.equal(endgame.managementPolicy.coverageStrategy, 'Surge Containment');
+  assert.equal(career.company.alertNoiseLevel, 'Low');
+  assert.equal(
+    ops.teamProfiles.find((t) => t.npcId === 'npc_marcus')!.workload,
+    marcusLoadBefore + 6,
+  );
+
+  // 2. Major Incident Governance raises stakeholder confidence & leadership rep
+  const confBefore = career.company.stakeholderConfidence;
+  const govRes = issueMajorGovernanceBriefing(
+    endgame,
+    soc,
+    career,
+    'Enterprise Readiness',
+    'Executive War Room & Client Advisory',
+    'Aligned Legal and Engineering around rogue OAuth revocation.',
+    1,
+    '23:05',
+  );
+  endgame = govRes.endgame;
+  career = govRes.career;
+  assert.equal(endgame.governanceBriefings.length, 1);
+  assert.ok(career.company.stakeholderConfidence > confBefore);
+
+  // 3. Enterprise Security Strategy adoption (Leadership rep >= 55)
+  const stratRes = adoptEnterpriseStrategyCharter(endgame, career, 'STR-01', 1, '23:10');
+  assert.equal(stratRes.error, undefined);
+  endgame = stratRes.endgame;
+  career = stratRes.career;
+  assert.equal(endgame.strategies.find((s) => s.id === 'STR-01')?.status, 'Adopted');
+
+  // 4. Endless Operations generates continuous wave alert when enabled (after prior campaign alerts are closed)
+  soc = {
+    ...soc,
+    alerts: soc.alerts.map((a) => ({ ...a, status: 'Closed' as const })),
+  };
+  endgame = { ...endgame, endlessModeEnabled: true, lastEndlessWaveMinute: 0 };
+  const alertsBeforeEndless = soc.alerts.length;
+  const endStep = stepEndgameSimulation(endgame, soc, 60, '23:15', 1998);
+  endgame = endStep.endgame;
+  soc = endStep.soc;
+  assert.ok(endStep.generatedAlert);
+  assert.equal(soc.alerts.length, alertsBeforeEndless + 1);
+  assert.equal(endgame.endlessWaveCount, 1);
+
+  // 5. New Game+ carries over specialization, NG+ cycle, half specialist points, and higher budget
+  const ngPlus = createNewGamePlusCarryover('Alex Mercer', career, specs, endgame);
+  assert.equal(ngPlus.endgame.ngPlusCycle, 1);
+  assert.equal(ngPlus.career.specialization, 'Detection Engineering');
+  assert.equal(ngPlus.specializations.specialistPoints, 40);
+  assert.equal(ngPlus.operations.budget.quarterlyTotalK, 200);
+  assert.ok(ngPlus.career.company.employeeCount > 420);
+});
+
+test('Phase 9 East Wing navigation, Harbor Fog, atmosphere events, NPC story beats, and optional mystery thread', () => {
+  // 1. East Wing room classification, interaction proximity, and A* navigation across Doorways 7 & 8
+  assert.equal(getRoomForPosition({ x: 12.2, z: -3.2 }), 'executive_suite');
+  assert.equal(getRoomForPosition({ x: 13.4, z: 2.05 }), 'archive_lounge');
+
+  const npcs = createInitialNpcs();
+  const nearExec = findNearestInteraction({ x: 12.45, z: -3.6 }, npcs, null);
+  assert.equal(nearExec?.id, 'executive_terminal');
+  const nearArchive = findNearestInteraction({ x: 13.55, z: 2.05 }, npcs, null);
+  assert.equal(nearArchive?.id, 'archive_cabinet');
+
+  const graph = buildNavGraph(OFFICE_NAV_WAYPOINTS, OFFICE_COLLIDERS, 0.3);
+  const eastPath = findPath(
+    INITIAL_PLAYER_SPAWN.position,
+    { x: 13.4, z: 2.05 },
+    graph,
+    OFFICE_COLLIDERS,
+    0.3,
+  );
+  assert.ok(eastPath.length >= 3, 'should navigate through Corridor -> Doorway 7 -> Doorway 8 -> Archive Lounge');
+  let prev = INITIAL_PLAYER_SPAWN.position;
+  for (const pt of eastPath) {
+    assert.equal(segmentHasLineOfSight(prev, pt, OFFICE_COLLIDERS, 0.25), true);
+    prev = pt;
+  }
+
+  // 2. Harbor Fog weather label
+  assert.equal(formatWeatherLabel('Harbor Fog', 23 * 60), 'Harbor Fog');
+
+  // 3. Night atmosphere events + NPC story beats
+  let atm = createInitialAtmosphereState(true);
+  const stepAtm1 = stepAtmosphereSimulation(atm, npcs, 'Light Rain', 1, 22 * 60 + 20, '22:20');
+  atm = stepAtm1.atmosphere;
+  assert.equal(stepAtm1.newAtmosphereEvent?.id, 'atm_hvac_purge');
+  assert.ok(atm.lastAudioCaption?.includes('HVAC'));
+
+  const marcus = npcs.find((n) => n.id === 'npc_marcus')!;
+  const beat = getAvailableNpcStoryBeat(atm, marcus);
+  assert.equal(beat?.id, 'story_marcus_1');
+  atm = completeNpcStoryBeat(atm, beat!.id);
+  assert.ok(atm.completedStoryIds.includes('story_marcus_1'));
+
+  // 4. Optional Meridian-04 mystery clue thread
+  const disabledAtm = createInitialAtmosphereState(false);
+  const disabledRes = discoverMysteryClue(disabledAtm, 'clue_archive_binder', 1, '22:30');
+  assert.equal(disabledRes.newlyDiscovered, undefined);
+
+  const c1 = discoverMysteryClue(atm, 'clue_archive_binder', 1, '22:30');
+  assert.equal(c1.newlyDiscovered?.code, 'M04-01');
+  assert.equal(c1.resolvedNow, false);
+
+  const c2 = discoverMysteryClue(c1.atmosphere, 'clue_vault_checksum', 1, '22:32');
+  assert.equal(c2.newlyDiscovered?.code, 'M04-02');
+  assert.equal(c2.resolvedNow, false);
+
+  const c3 = discoverMysteryClue(c2.atmosphere, 'clue_exec_seal', 1, '22:35');
+  assert.equal(c3.newlyDiscovered?.code, 'M04-03');
+  assert.equal(c3.resolvedNow, true);
+  assert.equal(c3.atmosphere.mysteryResolved, true);
+});
+

@@ -5,11 +5,19 @@ import { useNightwatchStore } from '../game/store';
 import { formatCalendarDate, formatClockTime, getShiftType } from '../game/time/clock';
 import { SocAlertsTab } from './soc/SocAlertsTab';
 import { SocAssetsTab } from './soc/SocAssetsTab';
+import { SocCalendarTab } from './soc/SocCalendarTab';
+import { SocCareerTab } from './soc/SocCareerTab';
+import { SocCompanyTab } from './soc/SocCompanyTab';
 import { SocEventsTab } from './soc/SocEventsTab';
+import { SocExecutiveTab } from './soc/SocExecutiveTab';
 import { SocIncidentsTab } from './soc/SocIncidentsTab';
 import { SocInvestigationsTab } from './soc/SocInvestigationsTab';
+import { SocMessagesTab } from './soc/SocMessagesTab';
 import { SocOverviewTab } from './soc/SocOverviewTab';
+import { SocProjectsTab } from './soc/SocProjectsTab';
 import { SocReportsTab } from './soc/SocReportsTab';
+import { SocSpecializationsTab } from './soc/SocSpecializationsTab';
+import { SocTeamTab } from './soc/SocTeamTab';
 import { SocTabId } from './soc/socStyles';
 
 interface SocWorkstationOverlayProps {
@@ -20,6 +28,9 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
   const clock = useNightwatchStore((s) => s.clock);
   const player = useNightwatchStore((s) => s.player);
   const soc = useNightwatchStore((s) => s.soc);
+  const career = useNightwatchStore((s) => s.career);
+  const operations = useNightwatchStore((s) => s.operations);
+  const specializations = useNightwatchStore((s) => s.specializations);
   const standUpFromWorkstation = useNightwatchStore((s) => s.standUpFromWorkstation);
   const setSpeedMultiplier = useNightwatchStore((s) => s.setSpeedMultiplier);
   const toggleClockPause = useNightwatchStore((s) => s.toggleClockPause);
@@ -34,10 +45,17 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
   const openAlertsCount = soc.alerts.filter((a) => a.status !== 'Closed').length;
   const openIncidentsCount = soc.incidents.filter((i) => i.status !== 'Closed').length;
   const reportsCount = soc.incidents.filter((i) => Boolean(i.report)).length;
+  const unreadMessagesCount = career.messages.filter((m) => !m.read).length;
   const totalHypothesesCount = soc.alerts.reduce(
     (sum, a) => sum + (a.hypotheses?.length ?? 0),
     0,
   );
+  const activeProjectsCount = operations.projects.filter((p) => p.status === 'Active').length;
+  const activeDelegationsCount = operations.teamProfiles.filter((t) => Boolean(t.assignedAlertId)).length;
+  const pendingSpecCount =
+    specializations.forensics.filter((f) => f.status === 'Queued').length +
+    specializations.cloudFindings.filter((c) => c.status === 'Open').length +
+    specializations.vulnerabilities.filter((v) => v.status === 'Open').length;
 
   const handleStandUp = () => {
     audioEngine.play('stand');
@@ -55,7 +73,31 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
     { id: 'incidents', label: 'Incidents', count: openIncidentsCount },
     { id: 'reports', label: 'Reports', count: reportsCount > 0 ? reportsCount : undefined },
     { id: 'events', label: 'Live Events', count: soc.events.length },
-    { id: 'assets', label: 'Asset Registry', count: soc.assets.length },
+    { id: 'assets', label: 'Assets', count: soc.assets.length },
+    {
+      id: 'messages',
+      label: 'Messages',
+      count: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
+    },
+    { id: 'calendar', label: 'Shifts' },
+    {
+      id: 'team',
+      label: 'Team',
+      count: activeDelegationsCount > 0 ? activeDelegationsCount : undefined,
+    },
+    {
+      id: 'projects',
+      label: 'Projects',
+      count: activeProjectsCount > 0 ? activeProjectsCount : undefined,
+    },
+    {
+      id: 'specializations',
+      label: 'Specializations',
+      count: pendingSpecCount > 0 ? pendingSpecCount : undefined,
+    },
+    { id: 'career', label: 'Career' },
+    { id: 'executive', label: 'Leadership' },
+    { id: 'company', label: 'Company' },
   ];
 
   return (
@@ -245,6 +287,47 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
               }}
             />
           )}
+
+          {activeTab === 'messages' && (
+            <SocMessagesTab
+              onOpenAlert={(alertId) => {
+                setSelectedAlertId(alertId);
+                setActiveTab('alerts');
+              }}
+            />
+          )}
+
+          {activeTab === 'calendar' && <SocCalendarTab />}
+
+          {activeTab === 'team' && (
+            <SocTeamTab
+              onOpenAlert={(alertId) => {
+                setSelectedAlertId(alertId);
+                setActiveTab('alerts');
+              }}
+            />
+          )}
+
+          {activeTab === 'projects' && <SocProjectsTab />}
+
+          {activeTab === 'specializations' && (
+            <SocSpecializationsTab
+              onOpenAlert={(alertId) => {
+                setSelectedAlertId(alertId);
+                setActiveTab('alerts');
+              }}
+              onInspectAsset={(assetId) => {
+                setSelectedAssetId(assetId);
+                setActiveTab('assets');
+              }}
+            />
+          )}
+
+          {activeTab === 'career' && <SocCareerTab />}
+
+          {activeTab === 'executive' && <SocExecutiveTab />}
+
+          {activeTab === 'company' && <SocCompanyTab />}
         </div>
       </div>
     </div>

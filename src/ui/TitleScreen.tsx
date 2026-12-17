@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNightwatchStore } from '../game/store';
-import { listSaveSlots } from '../persistence/saveSystem';
+import {
+  listSaveSlots,
+  loadVeteranLegacyMeta,
+  VeteranLegacyMeta,
+} from '../persistence/saveSystem';
 import { OfficeAudioEngine } from '../game/audio/audioEngine';
 
 interface TitleScreenProps {
@@ -9,14 +13,17 @@ interface TitleScreenProps {
 
 export function TitleScreen({ audioEngine }: TitleScreenProps) {
   const startNewCareer = useNightwatchStore((s) => s.startNewCareer);
+  const launchNewGamePlus = useNightwatchStore((s) => s.launchNewGamePlus);
   const loadAutosave = useNightwatchStore((s) => s.loadAutosave);
   const setActiveModal = useNightwatchStore((s) => s.setActiveModal);
 
   const [playerName, setPlayerName] = useState('Alex Mercer');
   const [hasSavedShift, setHasSavedShift] = useState(false);
+  const [veteranMeta, setVeteranMeta] = useState<VeteranLegacyMeta | null>(null);
 
   useEffect(() => {
     let active = true;
+    setVeteranMeta(loadVeteranLegacyMeta());
     listSaveSlots()
       .then((slots) => {
         if (active) setHasSavedShift(slots.length > 0);
@@ -124,6 +131,20 @@ export function TitleScreen({ audioEngine }: TitleScreenProps) {
             </button>
           )}
 
+          {veteranMeta && (
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.unlock();
+                audioEngine.play('click');
+                launchNewGamePlus(playerName);
+              }}
+              className="rounded border border-teal-500/50 bg-teal-950/50 px-5 py-2.5 text-sm font-semibold text-teal-200 transition-colors hover:bg-teal-900/60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              New Game+ (Cycle #{veteranMeta.ngPlusCycle + 1})
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -134,6 +155,18 @@ export function TitleScreen({ audioEngine }: TitleScreenProps) {
             className="rounded border border-slate-700/80 bg-[#0c111a]/90 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
             Settings
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.play('click');
+              setActiveModal('manual');
+            }}
+            className="rounded border border-slate-700/80 bg-[#0c111a]/90 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Field Manual
           </button>
         </div>
       </div>

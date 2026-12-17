@@ -12,6 +12,7 @@ export function SocOverviewTab({ onOpenAlert, onNavigateTab }: SocOverviewTabPro
   const soc = useNightwatchStore((s) => s.soc);
   const npcs = useNightwatchStore((s) => s.npcs);
   const player = useNightwatchStore((s) => s.player);
+  const career = useNightwatchStore((s) => s.career);
 
   const openAlerts = soc.alerts.filter((a) => a.status !== 'Closed');
   const criticalOrHigh = openAlerts.filter(
@@ -20,6 +21,7 @@ export function SocOverviewTab({ onOpenAlert, onNavigateTab }: SocOverviewTabPro
   const activeIncidents = soc.incidents.filter((i) => i.status !== 'Closed');
   const elevatedAssets = soc.assets.filter((a) => a.riskState !== 'Normal');
   const onDutyNpcs = npcs.filter((n) => n.onDuty && n.activity !== 'off_duty');
+  const unreadMessages = career.messages.filter((m) => !m.read);
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-6">
@@ -193,8 +195,33 @@ export function SocOverviewTab({ onOpenAlert, onNavigateTab }: SocOverviewTabPro
               <span>Shift Floor Context</span>
             </div>
             <div className="mt-2.5 space-y-2 text-xs text-slate-300">
-              <div>
-                Analyst on Duty: <span className="text-slate-100 font-medium">{player.name}</span> ({player.roleTitle})
+              <div className="flex items-center justify-between gap-2">
+                <span>
+                  <span className="text-slate-100 font-medium">{player.name}</span> · {player.roleTitle}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('career')}
+                  className="text-teal-300 hover:underline cursor-pointer"
+                >
+                  Career
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-[#060b0e] px-2.5 py-2">
+                <span>
+                  Inbox:{' '}
+                  <span className={unreadMessages.length > 0 ? 'text-amber-300 font-semibold' : 'text-slate-300'}>
+                    {unreadMessages.length} unread message{unreadMessages.length === 1 ? '' : 's'}
+                  </span>{' '}
+                  · Posture {career.company.securityPosture}/100
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('messages')}
+                  className="text-teal-300 hover:underline cursor-pointer"
+                >
+                  Open Inbox
+                </button>
               </div>
               {onDutyNpcs.map((colleague) => (
                 <div key={colleague.id} className="flex items-center justify-between gap-2">

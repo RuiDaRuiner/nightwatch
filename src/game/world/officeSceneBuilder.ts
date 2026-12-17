@@ -144,14 +144,14 @@ export function buildOfficeScene(
     }),
   );
 
-  // 1. FLOORS (West Wing x=-15.6..East x=9.1 => width 24.7, centered at x=-3.25)
-  const mainFloor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24.9, 0.2, 13.4)), carpetMat);
-  mainFloor.position.set(-3.25, -0.1, -0.5);
+  // 1. FLOORS (West Wing x=-15.6..East Wing x=15.6 => width 31.2, centered at x=0)
+  const mainFloor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(31.2, 0.2, 13.4)), carpetMat);
+  mainFloor.position.set(0, -0.1, -0.5);
   mainFloor.receiveShadow = true;
   root.add(mainFloor);
 
   // Pantry linoleum tile (+0.02m Y to avoid Z-fighting)
-  const pantryFloor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.0, 0.04, 7.5)), pantryFloorMat);
+  const pantryFloor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.9, 0.04, 7.5)), pantryFloorMat);
   pantryFloor.position.set(5.0, 0.0, 2.25);
   pantryFloor.receiveShadow = true;
   root.add(pantryFloor);
@@ -161,6 +161,20 @@ export function buildOfficeScene(
   vaultFloor.position.set(-12.25, 0.0, -3.75);
   vaultFloor.receiveShadow = true;
   root.add(vaultFloor);
+
+  // Executive Suite & Archive Lounge woven accent rug
+  const execRugMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.94, metalness: 0.02 }),
+  );
+  const execRug = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.016, 3.8)), execRugMat);
+  execRug.position.set(12.2, 0.008, -3.7);
+  execRug.receiveShadow = true;
+  root.add(execRug);
+
+  const archiveRug = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 0.016, 3.4)), execRugMat);
+  archiveRug.position.set(11.8, 0.008, 3.2);
+  archiveRug.receiveShadow = true;
+  root.add(archiveRug);
 
   // 2. WALLS & ARCHITECTURAL FRAMING (height = 3.1m)
   const H = 3.1;
@@ -173,20 +187,20 @@ export function buildOfficeScene(
     return mesh;
   };
 
-  // West outer wall (-15.55), East wall (+9.1), South cutaway perimeter wall (+6.1)
+  // West outer wall (-15.55), East outer wall (+15.55), South cutaway perimeter wall (+6.1)
   addWall(-15.55, -0.5, 0.25, 13.4);
-  addWall(9.1, -0.5, 0.25, 13.4);
+  addWall(15.55, -0.5, 0.25, 13.4);
   // Keep south perimeter wall low-cutaway (0.85m) across all wings so elevated 3/4 cameras never occlude!
-  addWall(-3.25, 6.1, 24.9, 0.25, 0.85, 0.425);
+  addWall(0, 6.1, 31.2, 0.25, 0.85, 0.425);
 
   // North Wall (-7.05) with panoramic exterior windows across all north-facing rooms
-  addWall(-3.25, -7.05, 24.9, 0.25, 0.95, 0.475);
-  addWall(-3.25, -7.05, 24.9, 0.25, 0.45, 2.875);
-  [-15.1, -12.2, -9.0, -4.5, -0.5, 1.0, 4.9, 8.6].forEach((mx) => {
+  addWall(0, -7.05, 31.2, 0.25, 0.95, 0.475);
+  addWall(0, -7.05, 31.2, 0.25, 0.45, 2.875);
+  [-15.1, -12.2, -9.0, -4.5, -0.5, 1.0, 4.9, 9.0, 12.2, 15.1].forEach((mx) => {
     addWall(mx, -7.05, 0.45, 0.28, 1.75, 1.8);
   });
-  const northGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(24.0, 1.7)), glassPaneMat);
-  northGlass.position.set(-3.25, 1.8, -6.96);
+  const northGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(30.4, 1.7)), glassPaneMat);
+  northGlass.position.set(0, 1.8, -6.96);
   root.add(northGlass);
 
   const addDoorFrame = (x: number, z: number, rotY = 0, openingWidth = 2.66) => {
@@ -234,6 +248,18 @@ export function buildOfficeScene(
   addWall(7.7, -1.5, 2.6, 0.22);
   addDoorFrame(5.1, -1.5, Math.PI / 2, 2.66);
 
+  // Partition: Corridor/Pantry (x < 9.0) <-> East Wing (x > 9.0)
+  // Doorway 7 at z [-3.4, -1.7] (clear of restroom door at z=-4.2)
+  addWall(9.0, -5.2, 0.22, 3.6);
+  addWall(9.0, 2.15, 0.22, 7.7);
+  addDoorFrame(9.0, -2.55, 0, 1.76);
+
+  // Partition: Executive Suite (z < -0.5) <-> Archive Lounge (z > -0.5)
+  // Doorway 8 at x [11.2, 13.2]
+  addWall(10.1, -0.5, 2.2, 0.22);
+  addWall(14.35, -0.5, 2.3, 0.22);
+  addDoorFrame(12.2, -0.5, Math.PI / 2, 2.08);
+
   // 3. EXTERIOR CITY SKYLINE BACKDROP + WEATHER RAIN PARTICLES
   const skylineMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -242,14 +268,14 @@ export function buildOfficeScene(
       side: THREE.FrontSide,
     }),
   );
-  const skylinePlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(48, 6.6)), skylineMat);
-  skylinePlane.position.set(-3.2, 1.4, -15.5);
+  const skylinePlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(58, 6.6)), skylineMat);
+  skylinePlane.position.set(0, 1.4, -15.5);
   root.add(skylinePlane);
 
-  const rainCount = 240;
+  const rainCount = 260;
   const rainPos = new Float32Array(rainCount * 3);
   for (let i = 0; i < rainCount; i++) {
-    rainPos[i * 3] = -16 + Math.random() * 26;
+    rainPos[i * 3] = -16 + Math.random() * 32;
     rainPos[i * 3 + 1] = Math.random() * 5;
     rainPos[i * 3 + 2] = -7.6 - Math.random() * 3.8;
   }
@@ -266,32 +292,39 @@ export function buildOfficeScene(
   const rainPoints = new THREE.Points(rainGeo, rainMat);
   root.add(rainPoints);
 
-  // 4. COMPOSITE HERO PROPS (grounded bottom-center pivots)
+  // 4. COMPOSITE HERO PROPS (shared geometry primitives for lighter GPU footprint)
+  const chairStemGeo = trackGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.38, 8));
+  const chairLegGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.04, 0.28));
+  const chairSeatGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.07, 0.44));
+  const chairSpineGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.42, 0.05));
+  const chairBackGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.38, 0.06));
+  const deskLegGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.72, 0.06));
+
   const buildOfficeChair = (x: number, z: number, rotY: number) => {
     const chair = new THREE.Group();
     chair.position.set(x, 0, z);
     chair.rotation.y = rotY;
 
-    const stem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.38, 8)), brushedSteelMat);
+    const stem = new THREE.Mesh(chairStemGeo, brushedSteelMat);
     stem.position.y = 0.22;
     chair.add(stem);
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
-      const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.04, 0.28)), darkTrimMat);
+      const leg = new THREE.Mesh(chairLegGeo, darkTrimMat);
       leg.position.set(Math.sin(a) * 0.14, 0.04, Math.cos(a) * 0.14);
       leg.rotation.y = a;
       chair.add(leg);
     }
-    const seat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.07, 0.44)), darkPlasticMat);
+    const seat = new THREE.Mesh(chairSeatGeo, darkPlasticMat);
     seat.position.y = 0.44;
     seat.castShadow = castShadows;
     chair.add(seat);
 
-    const spine = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.42, 0.05)), darkTrimMat);
+    const spine = new THREE.Mesh(chairSpineGeo, darkTrimMat);
     spine.position.set(0, 0.64, -0.2);
     chair.add(spine);
 
-    const back = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.38, 0.06)), darkPlasticMat);
+    const back = new THREE.Mesh(chairBackGeo, darkPlasticMat);
     back.position.set(0, 0.78, -0.18);
     back.castShadow = castShadows;
     chair.add(back);
@@ -325,7 +358,7 @@ export function buildOfficeScene(
       [-0.84, 0.38],
       [0.84, 0.38],
     ].forEach(([lx, lz]) => {
-      const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.72, 0.06)), brushedSteelMat);
+      const leg = new THREE.Mesh(deskLegGeo, brushedSteelMat);
       leg.position.set(lx, 0.36, lz);
       leg.castShadow = castShadows;
       desk.add(leg);
@@ -410,6 +443,23 @@ export function buildOfficeScene(
   buildWorkstation(-5.6, 1.15, true, false, 'supervisor_desk');
   buildOfficeChair(-5.6, 2.28, Math.PI);
 
+  const rackBladeGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.16, 0.05));
+  const rackLedGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.03, 0.02));
+  const amberLedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.4,
+    }),
+  );
+  const greenLedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.4,
+    }),
+  );
+
   const buildServerRack = (x: number, z: number, seedOffset = 0) => {
     const rack = new THREE.Group();
     rack.position.set(x, 0, z);
@@ -418,20 +468,11 @@ export function buildOfficeScene(
     rackBody.castShadow = castShadows;
     rack.add(rackBody);
     for (let i = 0; i < 6; i++) {
-      const blade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.16, 0.05)), darkTrimMat);
+      const blade = new THREE.Mesh(rackBladeGeo, darkTrimMat);
       blade.position.set(0, 0.4 + i * 0.28, 0.6);
       rack.add(blade);
       const isAmber = (i + seedOffset) % 3 === 0;
-      const led = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.06, 0.03, 0.02)),
-        trackMat(
-          new THREE.MeshStandardMaterial({
-            color: isAmber ? 0xf59e0b : 0x10b981,
-            emissive: isAmber ? 0xf59e0b : 0x10b981,
-            emissiveIntensity: 1.4,
-          }),
-        ),
-      );
+      const led = new THREE.Mesh(rackLedGeo, isAmber ? amberLedMat : greenLedMat);
       led.position.set(0.32, 0.4 + i * 0.28, 0.63);
       rack.add(led);
     }
@@ -686,19 +727,117 @@ export function buildOfficeScene(
   exitSign.position.set(1.0, 2.55, -2.9);
   root.add(exitSign);
 
-  // 7. POTTED PLANTS
+  // 6B. EAST WING — EXECUTIVE SECURITY SUITE & OPERATIONS ARCHIVE LOUNGE
+  // Executive Suite Strategy Workstation at (12.45, 0, -4.65) facing +Z
+  buildWorkstation(12.45, -4.65, true, true, 'executive_terminal');
+  buildOfficeChair(12.45, -3.5, Math.PI);
+
+  // Executive Bookcase at (14.8, 0, -5.7)
+  const execCase = new THREE.Group();
+  execCase.position.set(14.8, 0, -5.7);
+  const ecFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.75, 2.05, 1.35)), woodDeskMat);
+  ecFrame.position.y = 1.025;
+  ecFrame.castShadow = castShadows;
+  execCase.add(ecFrame);
+  for (let s = 0; s < 3; s++) {
+    const binder = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.42, 0.28, 0.95)),
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: s === 1 ? 0x92400e : 0x334155,
+          roughness: 0.72,
+        }),
+      ),
+    );
+    binder.position.set(-0.22, 0.55 + s * 0.52, 0);
+    execCase.add(binder);
+  }
+  root.add(execCase);
+
+  // Executive Standing Floor Lamp at (10.0, 0, -5.8)
+  const floorLamp = new THREE.Group();
+  floorLamp.position.set(10.0, 0, -5.8);
+  const flBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 0.04, 12)), darkTrimMat);
+  flBase.position.y = 0.02;
+  const flPole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 1.65, 8)), brushedSteelMat);
+  flPole.position.y = 0.84;
+  const flShade = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.16, 0.24, 0.28, 12)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfde68a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.65,
+        roughness: 0.45,
+      }),
+    ),
+  );
+  flShade.position.y = 1.68;
+  floorLamp.add(flBase, flPole, flShade);
+  root.add(floorLamp);
+
+  // Archive Lounge Steel Archive Cabinets at (14.8, 0, 2.05)
+  const archiveCab = new THREE.Group();
+  archiveCab.position.set(14.8, 0, 2.05);
+  const acBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 1.55, 1.9)), brushedSteelMat);
+  acBody.position.y = 0.775;
+  acBody.castShadow = castShadows;
+  archiveCab.add(acBody);
+  for (let d = 0; d < 3; d++) {
+    const drawerTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.36, 1.7)), darkTrimMat);
+    drawerTrim.position.set(-0.43, 0.32 + d * 0.44, 0);
+    archiveCab.add(drawerTrim);
+  }
+  const ledgerBinder = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.32, 0.08, 0.42)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.65 })),
+  );
+  ledgerBinder.position.set(-0.08, 1.59, -0.25);
+  archiveCab.add(ledgerBinder);
+  const acProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.1, 1.6, 2.0)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+  );
+  acProxy.position.set(0, 0.8, 0);
+  acProxy.userData.interactId = 'archive_cabinet';
+  archiveCab.add(acProxy);
+  interactablesRayGroup.add(acProxy);
+  root.add(archiveCab);
+
+  // Archive Reading Sofa & Side Table at (10.55, 0, 4.35)
+  const archiveSofa = new THREE.Group();
+  archiveSofa.position.set(10.55, 0, 4.35);
+  const asBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.34, 1.05)), sofaMat);
+  asBase.position.y = 0.22;
+  asBase.castShadow = castShadows;
+  const asBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.56, 0.28)), sofaMat);
+  asBack.position.set(0, 0.52, 0.38);
+  archiveSofa.add(asBase, asBack);
+  root.add(archiveSofa);
+
+  const archiveTable = new THREE.Group();
+  archiveTable.position.set(12.15, 0, 4.35);
+  const atTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 0.05, 0.7)), woodDeskMat);
+  atTop.position.y = 0.44;
+  const atBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.42, 0.22)), darkTrimMat);
+  atBase.position.y = 0.21;
+  archiveTable.add(atTop, atBase);
+  root.add(archiveTable);
+
+  // 7. POTTED PLANTS (shared geometries/materials for lighter memory)
+  const plantPotGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.16, 0.36, 10));
+  const plantBladeGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.55, 5));
+  const plantPotMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.8 }));
+  const plantLeafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2d5a3c, roughness: 0.72 }));
+
   const buildPlant = (x: number, z: number) => {
     const p = new THREE.Group();
     p.position.set(x, 0, z);
-    const pot = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.22, 0.16, 0.36, 10)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.8 })),
-    );
+    const pot = new THREE.Mesh(plantPotGeo, plantPotMat);
     pot.position.y = 0.18;
-    const leafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2d5a3c, roughness: 0.72 }));
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const blade = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.55, 5)), leafMat);
+      const blade = new THREE.Mesh(plantBladeGeo, plantLeafMat);
       blade.position.set(Math.cos(a) * 0.1, 0.52, Math.sin(a) * 0.1);
       blade.rotation.z = -Math.cos(a) * 0.45;
       blade.rotation.x = Math.sin(a) * 0.45;
@@ -711,9 +850,13 @@ export function buildOfficeScene(
   buildPlant(-9.65, 5.2);
   buildPlant(1.65, -6.2);
   buildPlant(1.65, 5.2);
+  buildPlant(9.6, 5.2);
+  buildPlant(14.8, 5.2);
 
   // 8. WALL-MOUNTED FLUORESCENT SCONCES (zero camera occlusion from elevated 3/4 view)
   const ceilingPanels: THREE.MeshStandardMaterial[] = [];
+  const sconceHousingGeo = trackGeo(new THREE.BoxGeometry(1.15, 0.1, 0.12));
+  const sconceDiffGeo = trackGeo(new THREE.PlaneGeometry(1.05, 0.08));
   const sconceConfigs: { x: number; z: number; rotY: number }[] = [
     { x: -15.35, z: -3.6, rotY: Math.PI / 2 },
     { x: -15.35, z: 1.9, rotY: Math.PI / 2 },
@@ -722,12 +865,15 @@ export function buildOfficeScene(
     { x: 0.84, z: -5.5, rotY: -Math.PI / 2 },
     { x: 8.92, z: -4.2, rotY: -Math.PI / 2 },
     { x: 8.92, z: 2.2, rotY: -Math.PI / 2 },
+    { x: 9.16, z: -5.2, rotY: Math.PI / 2 },
+    { x: 15.32, z: -3.5, rotY: -Math.PI / 2 },
+    { x: 15.32, z: 2.2, rotY: -Math.PI / 2 },
   ];
   sconceConfigs.forEach(({ x, z, rotY }) => {
     const sconce = new THREE.Group();
     sconce.position.set(x, 2.65, z);
     sconce.rotation.y = rotY;
-    const housing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.1, 0.12)), darkTrimMat);
+    const housing = new THREE.Mesh(sconceHousingGeo, darkTrimMat);
     const panelMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xdbeafe,
@@ -737,7 +883,7 @@ export function buildOfficeScene(
       }),
     );
     ceilingPanels.push(panelMat);
-    const diffuser = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.05, 0.08)), panelMat);
+    const diffuser = new THREE.Mesh(sconceDiffGeo, panelMat);
     diffuser.position.set(0, -0.02, 0.065);
     sconce.add(housing, diffuser);
     root.add(sconce);
