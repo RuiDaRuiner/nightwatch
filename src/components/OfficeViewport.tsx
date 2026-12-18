@@ -149,6 +149,7 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         PLAYER_PALETTE,
         textures.contactShadowTexture,
         !isSoftwareGl,
+        textures.fabricBump,
       );
       scene.add(playerRig.group);
 
@@ -157,6 +158,7 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           NPC_PALETTES[npc.paletteKey],
           textures.contactShadowTexture,
           !isSoftwareGl,
+          textures.fabricBump,
         );
         rig.group.position.set(npc.position.x, 0, npc.position.z);
         rig.group.rotation.y = npc.facing;
@@ -215,7 +217,13 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
         return;
       }
 
@@ -230,6 +238,12 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         return;
       }
 
+      if (store.playMode === 'soc' && e.altKey && e.code === 'Tab') {
+        e.preventDefault();
+        store.cycleAwosWindowFocus();
+        return;
+      }
+
       if (e.code === 'Escape') {
         e.preventDefault();
         if (store.activeModal !== 'none') {
@@ -241,6 +255,15 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           return;
         }
         if (store.playMode === 'soc') {
+          const awos = store.desktop.awos;
+          if (awos.startMenuOpen || awos.notificationCenterOpen || awos.switcherOpen) {
+            store.updateAwosState({
+              startMenuOpen: false,
+              notificationCenterOpen: false,
+              switcherOpen: false,
+            });
+            return;
+          }
           store.standUpFromWorkstation();
           audioRef.current.play('stand');
           return;

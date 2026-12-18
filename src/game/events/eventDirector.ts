@@ -1,6 +1,7 @@
 import { appendConsequence, applyDimensionDelta, applyReputationDelta, clamp100 } from '../career/careerSimulation';
 import { CareerState } from '../career/types';
 import { clampNeed } from '../needs/needs';
+import { applyNpcTrustDelta } from '../npc/npcSimulation';
 import { OperationsState } from '../operations/types';
 import { mulberry32 } from '../soc/socSimulation';
 import { SocState } from '../soc/types';
@@ -455,11 +456,11 @@ export function stepEventDirector(
     }
   }
 
-  // 2. Periodically evaluate whether to trigger a new dynamic event
+  // 2. Periodically evaluate whether to trigger a new dynamic event (do not interrupt active SOC incidents)
   if (ctx.totalMinutes - next.lastDirectorCheckMinute >= DIRECTOR_CHECK_INTERVAL_MINUTES) {
     next = { ...next, lastDirectorCheckMinute: ctx.totalMinutes };
 
-    if (next.activeEvents.length < MAX_SIMULTANEOUS_EVENTS) {
+    if (next.activeEvents.length < MAX_SIMULTANEOUS_EVENTS && ctx.activeIncidentsCount === 0) {
       const rand = mulberry32(ctx.seed + Math.floor(ctx.totalMinutes * 31) + next.totalEventsTriggered * 17);
       // Base trigger chance ~26% per 12-min window when quiet, higher if 0 active events
       const baseChance = next.activeEvents.length === 0 ? 0.34 : 0.16;
@@ -642,10 +643,12 @@ export function resolveDynamicEventChoice(
 
   let nextNpcs = npcs;
   if (conseq.npcTrust) {
-    nextNpcs = npcs.map((n) =>
-      n.id === conseq.npcTrust!.npcId
-        ? { ...n, trust: clamp100(n.trust + conseq.npcTrust!.delta) }
-        : n,
+    nextNpcs = applyNpcTrustDelta(
+      npcs,
+      conseq.npcTrust.npcId,
+      conseq.npcTrust.delta,
+      `${active.title}: ${choice.label}`,
+      ts,
     );
   }
 

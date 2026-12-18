@@ -36,6 +36,7 @@ import {
 } from './content/officeLayout';
 import {
   ENTRANCE_SPOT,
+  applyNpcTrustDelta,
   buildNpcDialogue,
   createInitialNpc,
   createInitialNpcs,
@@ -99,9 +100,17 @@ import {
 } from './desktop/authority';
 import {
   createInitialDesktopState,
+  getShiftOnboardingGuide,
+  normalizeDesktopState,
   pruneDesktopState,
   selectNextShiftArchetype,
 } from './desktop/desktopSimulation';
+import {
+  buildEventDirectorContext,
+  createInitialEventDirectorState,
+  stepEventDirector,
+} from './events/eventDirector';
+import { clampWindowBounds } from '../ui/awos/AwosWindow';
 import {
   createInitialOperationsState,
   delegateAlertToNpc,
@@ -2051,6 +2060,224 @@ test('Phase 10.1 Section D.1 deterministic clock formula, Hold accumulator prese
   const prunedDesktop = pruneDesktopState(desktop);
   assert.ok(prunedDesktop.chatMessages.length <= DEFAULT_RETENTION_LIMITS.maxChatMessages);
   assert.ok(prunedDesktop.files.some((f) => f.folder === '/Runbooks'));
+});
+
+test('Phase 10.2-10.5 AWOS window management, seven-app data flows, and Shift 1-5 onboarding', () => {
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('AWOS Analyst');
+
+  // All 7 apps available from Shift 1; SocCenter opens by default
+  assert.ok(store.getState().desktop.awos.openWindowIds.includes('soc_center'));
+  for (let shift = 1; shift <= 5; shift++) {
+    const guide = getShiftOnboardingGuide(shift);
+    assert.ok(guide && guide.steps.length >= 2, `Shift ${shift} onboarding guide should exist`);
+  }
+
+  // Open, focus, minimize, maximize, resize/clamp, cycle Alt+Tab, and close windows
+  store.getState().openAwosApp('mail');
+  store.getState().openAwosApp('service_desk');
+  assert.equal(store.getState().desktop.awos.focusedWindowId, 'service_desk');
+
+  store.getState().minimizeAwosApp('service_desk');
+  assert.ok(store.getState().desktop.awos.minimizedWindowIds.includes('service_desk'));
+  assert.equal(store.getState().desktop.awos.focusedWindowId, 'mail');
+
+  store.getState().cycleAwosWindowFocus();
+  assert.ok(store.getState().desktop.awos.focusedWindowId !== null);
+
+  store.getState().toggleMaximizeAwosApp('mail');
+  assert.equal(store.getState().desktop.awos.windowBounds.mail?.maximized, true);
+
+  const clamped = clampWindowBounds(
+    { x: 5000, y: 5000, width: 900, height: 600, maximized: false },
+    1000,
+    700,
+  );
+  assert.ok(clamped.x <= 1000 - 440 + 4 && clamped.y <= 700 - 300 + 4);
+
+  store.getState().closeAwosApp('service_desk');
+  assert.equal(store.getState().desktop.awos.openWindowIds.includes('service_desk'), false);
+
+  // Mail compose, drafts, and archive
+  store.getState().saveDesktopMailDraft(
+    'devon.brooks@asterion.tech',
+    'Draft Follow-up',
+    'Checking CHG-219 logs',
+    'DRF-1',
+  );
+  assert.equal(store.getState().desktop.mailDrafts?.length, 1);
+
+  store.getState().sendDesktopEmail(
+    'devon.brooks@asterion.tech',
+    'CHG-219 Verification',
+    'Confirmed authorized maintenance window on AST-VPN-GW02.',
+    'DRF-1',
+    'ALRT-4018',
+  );
+  assert.equal(store.getState().desktop.mailDrafts?.length, 0);
+  assert.equal(store.getState().desktop.sentEmails?.length, 1);
+
+  store.getState().toggleArchiveMail('MSG-101');
+  assert.ok(store.getState().desktop.archivedMailIds?.includes('MSG-101'));
+
+  // Service Desk comments & status + Chat channels + Files + Calendar + Portal + Notifications + Onboarding
+  store.getState().addServiceDeskComment('CHG-219', 'Verified with Devon Brooks.');
+  store.getState().updateServiceDeskTicketStatus('IT-902', 'Resolved', 'Badge reset queued.');
+  assert.equal(store.getState().desktop.tickets.find((t) => t.id === 'IT-902')?.status, 'Resolved');
+
+  const chatBefore = store.getState().desktop.chatMessages.length;
+  store.getState().sendDesktopChatMessage('chan_nightwatch', 'On shift and watching AST-FIN-WK14.');
+  assert.ok(store.getState().desktop.chatMessages.length >= chatBefore + 1);
+  assert.ok(
+    store
+      .getState()
+      .desktop.chatMessages.some((m) => m.body === 'On shift and watching AST-FIN-WK14.'),
+  );
+
+  store.getState().createArchiveNoteFile('Shift 1 Note', 'Correlated telemetry for ALRT-4020.');
+  assert.ok(store.getState().desktop.files.some((f) => f.folder === '/Archive-Notes'));
+
+  const firstCal = store.getState().career.calendar[0];
+  store.getState().toggleCalendarEntryComplete(firstCal.id);
+  assert.equal(store.getState().career.calendar[0].completed, !firstCal.completed);
+
+  const firstAnn = store.getState().desktop.portalAnnouncements?.[0];
+  assert.ok(firstAnn);
+  store.getState().markPortalAnnouncementRead(firstAnn.id);
+  assert.equal(store.getState().desktop.portalAnnouncements?.[0].read, true);
+
+  store.getState().dismissOnboardingForShift(1);
+  assert.ok(store.getState().desktop.dismissedOnboardingShifts?.includes(1));
+
+  // Normalization safely backfills legacy partial desktop state
+  const normalized = normalizeDesktopState({ tickets: [] }, undefined, undefined, 'Fallback User');
+  assert.ok(normalized.files.some((f) => f.folder === '/Runbooks'));
+  assert.ok((normalized.portalAnnouncements?.length ?? 0) >= 2);
+});
+
+test('Phase 10.4 NPC trust tiers, interaction memories, cooldowns, optional zero-perk romance, and event incident guard', () => {
+  // 1. Centralized trust helper syncs tier & memories cleanly
+  const initialNpcs = createInitialNpcs();
+  const updatedList = applyNpcTrustDelta(
+    initialNpcs,
+    initialNpcs[0].id,
+    25,
+    'Shared shift handover checklist',
+  );
+  const npc = updatedList[0];
+  assert.equal(npc.trust, 87);
+  assert.equal(npc.relationshipTier, 'close');
+  assert.ok((npc.interactionMemories ?? []).some((m) => m.includes('Shared shift handover')));
+
+  // 2. Social check-in cooldown (30m) + explicit opt-in optional romance with zero career bonus/penalty
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('Social Analyst');
+  store.setState((s) => ({
+    npcs: applyNpcTrustDelta(s.npcs, 'npc_elena', 30, 'Worked concurrent triage'),
+  }));
+
+  const elenaReady = store.getState().npcs.find((n) => n.id === 'npc_elena')!;
+  assert.ok(elenaReady.trust >= 70);
+  const rankBefore = store.getState().career.rankId;
+  const dimsBefore = { ...store.getState().career.dimensions };
+
+  const dialogue = buildNpcDialogue(elenaReady, 2, 0, 'Light Rain', undefined, {
+    rankTitle: store.getState().player.roleTitle,
+    currentTotalMinutes: store.getState().clock.totalMinutes,
+  });
+  const optInChoice = dialogue.choices.find((c) => c.romanceAction === 'opt_in');
+  assert.ok(optInChoice, 'Optional adult romance prompt should appear only as explicit opt-in at high trust');
+
+  // Open and select opt-in romance choice -> updates romanceOptIn/romanceStage without altering career rank or competencies
+  store.setState({ activeDialogue: dialogue });
+  store.getState().selectDialogueChoice(optInChoice.id);
+  const elenaAfterOptIn = store.getState().npcs.find((n) => n.id === 'npc_elena')!;
+  assert.equal(elenaAfterOptIn.romanceOptIn, 'open');
+  assert.equal(elenaAfterOptIn.romanceStage, 'interested');
+  assert.equal(store.getState().career.rankId, rankBefore);
+  assert.deepEqual(store.getState().career.dimensions, dimsBefore);
+
+  // Declining romance when offered never penalizes trust or career
+  const trustBeforeDecline = elenaReady.trust;
+  const dialogueDecline = buildNpcDialogue(elenaReady, 2, 0, 'Light Rain', undefined, {
+    rankTitle: store.getState().player.roleTitle,
+    currentTotalMinutes: store.getState().clock.totalMinutes,
+  });
+  const declineChoice = dialogueDecline.choices.find((c) => c.romanceAction === 'decline');
+  assert.ok(declineChoice);
+  store.setState({ activeDialogue: dialogueDecline });
+  store.getState().selectDialogueChoice(declineChoice.id);
+  const elenaAfterDecline = store.getState().npcs.find((n) => n.id === 'npc_elena')!;
+  assert.equal(elenaAfterDecline.romanceOptIn, 'declined');
+  assert.equal(elenaAfterDecline.romanceStage, 'none');
+  assert.ok(elenaAfterDecline.trust >= trustBeforeDecline);
+  assert.deepEqual(store.getState().career.dimensions, dimsBefore);
+
+  // Social check-in cooldown removes trust gain inside 30 minutes
+  const elenaCooled = {
+    ...elenaAfterDecline,
+    lastSocialCheckinMinute: store.getState().clock.totalMinutes,
+  };
+  const dialogueCooldown = buildNpcDialogue(elenaCooled, 2, 0, 'Light Rain', undefined, {
+    rankTitle: store.getState().player.roleTitle,
+    currentTotalMinutes: store.getState().clock.totalMinutes + 5,
+  });
+  const cooledCheckin = dialogueCooldown.choices.find((c) => c.id === 'checkin');
+  assert.equal(
+    cooledCheckin?.trustDelta,
+    0,
+    'Social check-in should grant 0 trust inside 30-min anti-farming cooldown',
+  );
+
+  // 3. Event director suppresses new random event triggers while an incident is active
+  const evState = createInitialEventDirectorState();
+  const s = store.getState();
+  const ctx = buildEventDirectorContext({
+    day: 1,
+    minuteOfDay: 22 * 60 + 45,
+    totalMinutes: 45,
+    weatherCondition: 'Light Rain',
+    npcs: s.npcs,
+    operations: s.operations,
+    playerNeeds: s.player.needs,
+    playerRoom: 'soc_floor',
+    soc: {
+      ...s.soc,
+      incidents: [
+        {
+          id: 'INC-TEST',
+          title: 'Active Incident',
+          severity: 'High',
+          status: 'Investigating',
+          createdSimMinute: 15,
+          createdTimestamp: '22:15',
+          leadOwner: 'Alex Mercer',
+          summary: 'Test active incident',
+          linkedAlertIds: [],
+          linkedEventIds: [],
+          affectedAssetIds: [],
+          impactedDependencyIds: [],
+          businessImpactLevel: 'Moderate',
+          executedActions: [],
+          timeline: [],
+          validationChecklist: {
+            containment_verified: false,
+            eradication_confirmed: false,
+            service_recovered: false,
+            stakeholder_notified: false,
+            pir_completed: false,
+          },
+          handoverNotes: '',
+        },
+      ],
+    },
+    career: s.career,
+    paranormalEventsEnabled: true,
+    seed: 1998,
+  });
+  const suppressed = stepEventDirector(evState, ctx);
+  assert.equal(suppressed.newEventBanner, undefined);
+  assert.equal(suppressed.director.activeEvents.length, 0);
 });
 
 

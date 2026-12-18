@@ -32,6 +32,8 @@ export interface AwosState {
   selectedAlertId: string;
   selectedIncidentId: string;
   startMenuOpen: boolean;
+  notificationCenterOpen?: boolean;
+  switcherOpen?: boolean;
 }
 
 export type ActionAuthorityLevel = 'independent' | 'senior_auth' | 'locked';
@@ -74,15 +76,30 @@ export interface EvidenceEligibilityResult {
   feedback: string;
 }
 
-export type ServiceDeskCategory = 'Change Window' | 'Employee Support' | 'Facility';
+export type ServiceDeskCategory =
+  | 'Change Window'
+  | 'Employee Support'
+  | 'Facility'
+  | 'Access & Identity'
+  | 'Hardware & IT';
 export type ServiceDeskStatus = 'Open' | 'Verified' | 'Resolved' | 'Closed';
+export type ServiceDeskPriority = 'Low' | 'Medium' | 'High';
+
+export interface TicketComment {
+  id: string;
+  author: string;
+  timestamp: string;
+  body: string;
+}
 
 export interface ServiceDeskTicket {
   id: string;
   title: string;
   category: ServiceDeskCategory;
+  priority?: ServiceDeskPriority;
   requesterName: string;
   requesterDepartment: string;
+  assignedTeam?: string;
   assetId?: string;
   userRef?: string;
   relatedAlertId?: string;
@@ -91,12 +108,22 @@ export interface ServiceDeskTicket {
   createdTimestamp: string;
   summary: string;
   resolutionNote?: string;
+  comments?: TicketComment[];
   shiftIndex: number;
 }
+
+export type ChatChannelId =
+  | 'dm_marcus'
+  | 'dm_elena'
+  | 'dm_devon'
+  | 'dm_priya'
+  | 'chan_nightwatch'
+  | 'chan_itops';
 
 export interface ChatMessage {
   id: string;
   npcId: string;
+  channelId?: ChatChannelId;
   senderName: string;
   senderKind: 'npc' | 'player' | 'system';
   day: number;
@@ -125,6 +152,50 @@ export interface VirtualFileRecord {
   sourceRefId?: string;
 }
 
+export interface SentEmailRecord {
+  id: string;
+  day: number;
+  timestamp: string;
+  to: string;
+  subject: string;
+  body: string;
+  category: string;
+  relatedAlertId?: string;
+  relatedTicketId?: string;
+}
+
+export interface MailDraftRecord {
+  id: string;
+  to: string;
+  subject: string;
+  body: string;
+  updatedAt: string;
+}
+
+export interface DesktopNotification {
+  id: string;
+  title: string;
+  body: string;
+  appId: AwosAppId;
+  day: number;
+  timestamp: string;
+  read: boolean;
+  tone: 'info' | 'warning' | 'positive';
+  relatedAlertId?: string;
+  relatedIncidentId?: string;
+  relatedTicketId?: string;
+}
+
+export interface PortalAnnouncement {
+  id: string;
+  title: string;
+  department: string;
+  author: string;
+  dateLabel: string;
+  summary: string;
+  read: boolean;
+}
+
 export type ShiftArchetype =
   | 'Quiet Watch'
   | 'Routine Operations'
@@ -137,9 +208,17 @@ export interface DesktopState {
   chatMessages: ChatMessage[];
   files: VirtualFileRecord[];
   authorizationLog: SeniorAuthRecord[];
+  sentEmails?: SentEmailRecord[];
+  mailDrafts?: MailDraftRecord[];
+  archivedMailIds?: string[];
+  notifications?: DesktopNotification[];
+  portalAnnouncements?: PortalAnnouncement[];
+  dismissedOnboardingShifts?: number[];
   nextTicketSeq: number;
   nextChatSeq: number;
   nextFileSeq: number;
   nextAuthSeq: number;
+  nextSentMailSeq?: number;
+  nextNotificationSeq?: number;
   shift5AssistUsed: boolean;
 }

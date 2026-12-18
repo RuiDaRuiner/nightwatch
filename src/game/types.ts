@@ -136,6 +136,9 @@ export interface NpcState {
   paletteKey: 'marcus' | 'elena' | 'devon' | 'priya';
   relationshipTier?: 'acquaintance' | 'teammate' | 'confidant' | 'close';
   romanceOptIn?: 'none' | 'open' | 'declined';
+  romanceStage?: 'none' | 'interested' | 'dating';
+  interactionMemories?: string[];
+  lastSocialCheckinMinute?: number;
 }
 
 export interface AABBCollider {
@@ -216,8 +219,13 @@ export interface GraphicsSettings {
 export interface AudioSettings {
   muted: boolean;
   masterVolume: number;
+  musicVolume: number;
   ambienceVolume: number;
   sfxVolume: number;
+  adaptiveAudioEnabled: boolean;
+  environmentalAudioEnabled: boolean;
+  paranormalEventsEnabled: boolean;
+  horrorIntensity: number;
 }
 
 export interface GameSettings {
@@ -280,6 +288,7 @@ import type { AtmosphereState } from './atmosphere/types';
 import type { CareerState } from './career/types';
 import type { DesktopState } from './desktop/types';
 import type { EndgameState } from './endgame/types';
+import type { EventDirectorState } from './events/types';
 import type { OperationsState } from './operations/types';
 import type { SocState } from './soc/types';
 import type { SpecializationsState } from './specializations/types';
@@ -440,6 +449,7 @@ export interface SaveGameV10 {
   specializations: SpecializationsState;
   endgame: EndgameState;
   atmosphere: AtmosphereState;
+  events?: EventDirectorState;
   settings: GameSettings;
 }
 
@@ -452,6 +462,8 @@ export interface DialogueChoice {
   stressDelta: number;
   moodDelta: number;
   replyText: string;
+  romanceAction?: 'opt_in' | 'decline' | 'date_progress';
+  memoryNote?: string;
 }
 
 export interface ActiveDialogue {

@@ -1,5 +1,6 @@
 import { appendConsequence, applyReputationDelta, clamp100 } from '../career/careerSimulation';
 import { CareerState } from '../career/types';
+import { applyNpcTrustDelta } from '../npc/npcSimulation';
 import { SocState } from '../soc/types';
 import { NpcState } from '../types';
 import {
@@ -376,8 +377,12 @@ export function mentorTeamMember(
         }
       : p,
   );
-  const nextNpcs = npcs.map((n) =>
-    n.id === npcId ? { ...n, trust: clamp100(n.trust + 4) } : n,
+  const nextNpcs = applyNpcTrustDelta(
+    npcs,
+    npcId,
+    4,
+    'Completed coaching session on the SOC floor',
+    timestamp,
   );
 
   let nextCareer: CareerState = {

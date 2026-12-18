@@ -5,14 +5,33 @@ import { DEFAULT_RETENTION_LIMITS, NpcState, RetentionLimits } from '../types';
 import { formatClockTime } from '../time/clock';
 import {
   AwosState,
+  ChatChannelId,
   ChatMessage,
+  DesktopNotification,
   DesktopState,
+  PortalAnnouncement,
   SeniorAuthRecord,
   ServiceDeskTicket,
   ShiftArchetype,
   VirtualFileRecord,
 } from './types';
 import { canUseShift5SupervisedAssist } from './authority';
+
+export function inferChatChannelForMessage(m: ChatMessage): ChatChannelId {
+  if (m.channelId) return m.channelId;
+  switch (m.npcId) {
+    case 'npc_marcus':
+      return 'dm_marcus';
+    case 'npc_elena':
+      return 'dm_elena';
+    case 'npc_devon':
+      return 'dm_devon';
+    case 'npc_priya':
+      return 'dm_priya';
+    default:
+      return 'chan_nightwatch';
+  }
+}
 
 export function createInitialAwosState(): AwosState {
   return {
@@ -24,6 +43,8 @@ export function createInitialAwosState(): AwosState {
     selectedAlertId: 'ALRT-4018',
     selectedIncidentId: '',
     startMenuOpen: false,
+    notificationCenterOpen: false,
+    switcherOpen: false,
   };
 }
 
@@ -51,6 +72,28 @@ export function createInitialRunbookFiles(): VirtualFileRecord[] {
       content:
         'Target the compromised user, email, or domain indicator whenever possible before touching shared infrastructure. Preserve volatile evidence before eradication, and verify clearing proof before rolling back.',
     },
+    {
+      id: 'FILE-RUNBOOK-03',
+      folder: '/Runbooks',
+      filename: '03-phishing-and-identity-checks.md',
+      title: 'SOC Runbook 03 — Phishing & Identity Session Verification',
+      createdDay: 1,
+      createdTimestamp: '22:00',
+      author: 'Elena Park · Incident Response Lead',
+      content:
+        'When reviewing phishing or MFA fatigue alerts:\n• Confirm sender authentication (SPF/DKIM) and attachment lineage in Email logs.\n• Cross-check employee reports in Service Desk (#SD-*) before revoking sessions.\n• Preserve snapshot and document root cause for morning handover.',
+    },
+    {
+      id: 'FILE-NOTE-00',
+      folder: '/Archive-Notes',
+      filename: 'shift-0-evening-summary.md',
+      title: 'Evening Crew Quick Desk Note (Pre-22:00)',
+      createdDay: 1,
+      createdTimestamp: '21:50',
+      author: 'Elena Park · Incident Response Lead',
+      content:
+        'Welcome to your first night watch on Desk #01.\nDevon is testing #CHG-219 VPN failover until 01:30 UTC, and Finance has routine certificate maintenance on #IT-8841.\nKeep calm, pin supporting telemetry, and check with Marcus or me anytime.',
+    },
   ];
 }
 
@@ -60,8 +103,10 @@ export function createInitialTickets(): ServiceDeskTicket[] {
       id: 'CHG-219',
       title: 'Scheduled VPN ASN Failover Test on AST-VPN-GW02',
       category: 'Change Window',
+      priority: 'Medium',
       requesterName: 'Devon Reyes',
       requesterDepartment: 'IT Operations',
+      assignedTeam: 'IT Infrastructure',
       assetId: 'AST-VPN-GW02',
       userRef: 'svc-payroll-sync',
       relatedAlertId: 'ALRT-4018',
@@ -70,14 +115,24 @@ export function createInitialTickets(): ServiceDeskTicket[] {
       createdTimestamp: '21:45',
       summary:
         'Authorized failover routing check from AS64512 (198.51.100.42) running 21:45–01:30. Payroll batch cert auth traffic expected.',
+      comments: [
+        {
+          id: 'TC-1',
+          author: 'Devon Reyes',
+          timestamp: '21:48',
+          body: 'Change window active. Verified secondary path failover checksums before starting.',
+        },
+      ],
       shiftIndex: 1,
     },
     {
       id: 'IT-8841',
       title: 'Remote Finance ERP Certificate Refresh on WKSTN-FIN-014',
       category: 'Change Window',
+      priority: 'Medium',
       requesterName: 'Devon Reyes',
       requesterDepartment: 'IT Operations',
+      assignedTeam: 'Endpoint Management',
       assetId: 'WKSTN-FIN-014',
       userRef: 'it-admin-dreyes',
       relatedAlertId: 'ALRT-4019',
@@ -86,6 +141,47 @@ export function createInitialTickets(): ServiceDeskTicket[] {
       createdTimestamp: '21:55',
       summary:
         'Approved remote RMM script via signed itsm-agent.exe to renew ERP TLS certificate for Hannah Kim workstation.',
+      comments: [
+        {
+          id: 'TC-2',
+          author: 'Devon Reyes',
+          timestamp: '21:56',
+          body: 'Signed RMM payload SHA-256 confirmed against IT Ops golden manifest.',
+        },
+      ],
+      shiftIndex: 1,
+    },
+    {
+      id: 'IT-902',
+      title: '4th-Floor Docking Station DisplayPort Flicker — Desk #04',
+      category: 'Hardware & IT',
+      priority: 'Low',
+      requesterName: 'Priya Nair',
+      requesterDepartment: 'Security Operations',
+      assignedTeam: 'Desktop Support',
+      status: 'Open',
+      createdDay: 1,
+      createdTimestamp: '21:30',
+      summary:
+        'Monitor B on Day Shift Desk #04 intermittently drops signal when USB-C dock warms up. Replacement cable requested for morning crew.',
+      comments: [],
+      shiftIndex: 1,
+    },
+    {
+      id: 'ACC-118',
+      title: 'Quarterly Contractor Badge Audit — Server Vault Escort Policy',
+      category: 'Access & Identity',
+      priority: 'Low',
+      requesterName: 'Nadia Okafor',
+      requesterDepartment: 'Security Leadership',
+      assignedTeam: 'Physical & IAM Security',
+      status: 'Resolved',
+      createdDay: 1,
+      createdTimestamp: '20:40',
+      summary:
+        'Confirmed all temporary vendor badges expired at 19:00; overnight vault access remains limited to SOC & IT Operations badges.',
+      resolutionNote: 'Verified zero active vendor access tokens remaining after 19:00.',
+      comments: [],
       shiftIndex: 1,
     },
   ];
@@ -96,6 +192,7 @@ export function createInitialChatMessages(playerName = 'Alex Mercer'): ChatMessa
     {
       id: 'CHAT-1',
       npcId: 'npc_marcus',
+      channelId: 'dm_marcus',
       senderName: 'Marcus Vance',
       senderKind: 'npc',
       day: 1,
@@ -109,6 +206,7 @@ export function createInitialChatMessages(playerName = 'Alex Mercer'): ChatMessa
     {
       id: 'CHAT-2',
       npcId: 'npc_elena',
+      channelId: 'dm_elena',
       senderName: 'Elena Park',
       senderKind: 'npc',
       day: 1,
@@ -116,6 +214,92 @@ export function createInitialChatMessages(playerName = 'Alex Mercer'): ChatMessa
       timestamp: '22:00',
       body: 'I am at Lead Desk #03 wrapping evening notes until 01:30. No rush timers tonight—use Hold whenever you want to read logs or runbooks calmly.',
       read: false,
+    },
+    {
+      id: 'CHAT-3',
+      npcId: 'npc_marcus',
+      channelId: 'chan_nightwatch',
+      senderName: 'Marcus Vance',
+      senderKind: 'npc',
+      day: 1,
+      simMinute: 0,
+      timestamp: '22:00',
+      body: 'Night crew logged in at 22:00. Espresso machine is warmed up in the Pantry, and evening handover left the queue tidy.',
+      read: true,
+    },
+    {
+      id: 'CHAT-4',
+      npcId: 'npc_devon',
+      channelId: 'chan_itops',
+      senderName: 'Devon Reyes',
+      senderKind: 'npc',
+      day: 1,
+      simMinute: 0,
+      timestamp: '22:00',
+      body: 'IT Ops notice: #CHG-219 (VPN failover) and #IT-8841 (Finance cert refresh) are both live and approved.',
+      read: true,
+      relatedTicketId: 'CHG-219',
+    },
+  ];
+}
+
+export function createInitialNotifications(): DesktopNotification[] {
+  return [
+    {
+      id: 'NOTIF-1',
+      title: 'Shift #1 Desk Ready',
+      body: 'AWOS Desk #01 initialized. Review Shift Queue and Service Desk change windows before acting.',
+      appId: 'soc_center',
+      day: 1,
+      timestamp: '22:00',
+      read: false,
+      tone: 'info',
+      relatedAlertId: 'ALRT-4018',
+    },
+    {
+      id: 'NOTIF-2',
+      title: 'Unread Handover Mail from Elena Park',
+      body: 'Welcome to Night Shift — Priority Handover Notes awaits in Asterion Mail.',
+      appId: 'mail',
+      day: 1,
+      timestamp: '22:00',
+      read: false,
+      tone: 'info',
+    },
+  ];
+}
+
+export function createInitialPortalAnnouncements(): PortalAnnouncement[] {
+  return [
+    {
+      id: 'ANN-1',
+      title: 'Night Operations Quiet-Hours & Evidence Discipline',
+      department: 'Security Leadership',
+      author: 'Nadia Okafor · Director of Cybersecurity',
+      dateLabel: 'Updated This Week',
+      summary:
+        'Verify Asset Baselines and Service Desk change tickets before isolating shared servers. Intern containment actions require Senior Sign-Off with pinned primary evidence.',
+      read: false,
+    },
+    {
+      id: 'ANN-2',
+      title: 'Seattle Satellite Onboarding & Finance Payroll Windows',
+      department: 'IT Operations',
+      author: 'Devon Reyes · IT Systems Engineer',
+      dateLabel: 'Today · 18:30',
+      summary:
+        'Finance payroll reconciliation batches run overnight; always coordinate with Claire Novak before disrupting AST-FIN-* endpoints unless active compromise is verified.',
+      read: false,
+    },
+    {
+      id: 'ANN-3',
+      title: '4th-Floor Pantry & Ergonomics Refresh',
+      department: 'Facilities & Workplace',
+      author: 'Asterion Workplace Ops',
+      dateLabel: 'Yesterday',
+      summary:
+        'Chamomile herbal tea, filtered water dispenser cartridges, and quiet break sofa cushions have been refreshed for the overnight watch.',
+      read: true,
     },
   ];
 }
@@ -127,10 +311,18 @@ export function createInitialDesktopState(playerName = 'Alex Mercer'): DesktopSt
     chatMessages: createInitialChatMessages(playerName),
     files: createInitialRunbookFiles(),
     authorizationLog: [],
-    nextTicketSeq: 301,
-    nextChatSeq: 3,
+    sentEmails: [],
+    mailDrafts: [],
+    archivedMailIds: [],
+    notifications: createInitialNotifications(),
+    portalAnnouncements: createInitialPortalAnnouncements(),
+    dismissedOnboardingShifts: [],
+    nextTicketSeq: 303,
+    nextChatSeq: 5,
     nextFileSeq: 1,
     nextAuthSeq: 1,
+    nextSentMailSeq: 1,
+    nextNotificationSeq: 3,
     shift5AssistUsed: false,
   };
 }
@@ -159,7 +351,27 @@ export function pruneDesktopState(
     files,
     chatMessages: desktop.chatMessages.slice(0, Math.max(1, limits.maxChatMessages)),
     authorizationLog: desktop.authorizationLog.slice(0, Math.max(1, limits.maxAuthLog)),
+    sentEmails: (desktop.sentEmails ?? []).slice(0, 30),
+    mailDrafts: (desktop.mailDrafts ?? []).slice(0, 12),
+    archivedMailIds: (desktop.archivedMailIds ?? []).slice(0, 40),
+    notifications: (desktop.notifications ?? []).slice(0, 30),
   };
+}
+
+export function appendDesktopNotification(
+  desktop: DesktopState,
+  notif: Omit<DesktopNotification, 'id'>,
+): DesktopState {
+  const seq = desktop.nextNotificationSeq ?? 10;
+  const full: DesktopNotification = {
+    id: `NOTIF-${seq}`,
+    ...notif,
+  };
+  return pruneDesktopState({
+    ...desktop,
+    notifications: [full, ...(desktop.notifications ?? [])],
+    nextNotificationSeq: seq + 1,
+  });
 }
 
 export function normalizeDesktopState(
@@ -180,10 +392,11 @@ export function normalizeDesktopState(
       ? raw.awos.minimizedWindowIds
       : [],
     windowBounds: raw?.awos?.windowBounds ? { ...raw.awos.windowBounds } : {},
+    notificationCenterOpen: raw?.awos?.notificationCenterOpen ?? false,
+    switcherOpen: raw?.awos?.switcherOpen ?? false,
   };
 
-  let files = Array.isArray(raw?.files) && raw.files.length > 0 ? [...raw.files] : [...base.files];
-  // Backfill PIR and Handover files cleanly when migrating v1-v9 saves -> v10
+  const files = Array.isArray(raw?.files) && raw.files.length > 0 ? [...raw.files] : [...base.files];
   if ((!raw || !Array.isArray(raw.files)) && soc) {
     for (const inc of soc.incidents) {
       if (inc.report && !files.some((f) => f.sourceRefId === inc.id)) {
@@ -229,10 +442,26 @@ export function normalizeDesktopState(
         : base.chatMessages,
     files,
     authorizationLog: Array.isArray(raw?.authorizationLog) ? raw.authorizationLog : [],
+    sentEmails: Array.isArray(raw?.sentEmails) ? raw.sentEmails : [],
+    mailDrafts: Array.isArray(raw?.mailDrafts) ? raw.mailDrafts : [],
+    archivedMailIds: Array.isArray(raw?.archivedMailIds) ? raw.archivedMailIds : [],
+    notifications:
+      Array.isArray(raw?.notifications) && raw.notifications.length > 0
+        ? raw.notifications
+        : base.notifications,
+    portalAnnouncements:
+      Array.isArray(raw?.portalAnnouncements) && raw.portalAnnouncements.length > 0
+        ? raw.portalAnnouncements
+        : base.portalAnnouncements,
+    dismissedOnboardingShifts: Array.isArray(raw?.dismissedOnboardingShifts)
+      ? raw.dismissedOnboardingShifts
+      : [],
     nextTicketSeq: raw?.nextTicketSeq ?? base.nextTicketSeq,
     nextChatSeq: raw?.nextChatSeq ?? base.nextChatSeq,
     nextFileSeq: raw?.nextFileSeq ?? base.nextFileSeq,
     nextAuthSeq: raw?.nextAuthSeq ?? base.nextAuthSeq,
+    nextSentMailSeq: raw?.nextSentMailSeq ?? base.nextSentMailSeq,
+    nextNotificationSeq: raw?.nextNotificationSeq ?? base.nextNotificationSeq,
     shift5AssistUsed: raw?.shift5AssistUsed ?? false,
   });
 }
@@ -255,6 +484,7 @@ export function appendChatMessage(
   const full: ChatMessage = {
     id: `CHAT-${desktop.nextChatSeq}`,
     ...msg,
+    channelId: msg.channelId ?? inferChatChannelForMessage({ id: '', ...msg }),
   };
   return pruneDesktopState({
     ...desktop,
@@ -369,6 +599,63 @@ export function selectNextShiftArchetype(
   return candidate;
 }
 
+export function getShiftOnboardingGuide(shiftIndex: number): {
+  title: string;
+  subtitle: string;
+  steps: string[];
+} | null {
+  switch (shiftIndex) {
+    case 1:
+      return {
+        title: 'Shift #1 Orientation — Grounded Triage & Senior Sign-Off',
+        subtitle: 'All 7 AWOS apps are openable from the desktop or taskbar. Use Hold anytime to read calmly.',
+        steps: [
+          'Check Asterion Mail & Service Desk (#CHG-219, #IT-8841) before isolating shared infrastructure.',
+          'Pin correlated telemetry logs in Case Workspace before requesting Senior Sign-Off.',
+          'Verify expected change tickets cleanly instead of blocking routine maintenance.',
+        ],
+      };
+    case 2:
+      return {
+        title: 'Shift #2 Continuity — Noise Filtering & Workplace Notes',
+        subtitle: 'Practice separating developer/RMM noise from genuine endpoint anomalies.',
+        steps: [
+          'Inspect #FAC-204 in Service Desk and chat with Marcus or Devon on the floor.',
+          'Close verified false positives with concise analyst notes.',
+        ],
+      };
+    case 3:
+      return {
+        title: 'Shift #3 Escalating Watch — Identity & Employee Correlation',
+        subtitle: 'Correlate user support tickets with MFA & session telemetry.',
+        steps: [
+          'Watch Service Desk for employee-submitted MFA reports (#SD-302).',
+          'Prefer targeted session revocation / account containment over broad host isolation.',
+        ],
+      };
+    case 4:
+      return {
+        title: 'Shift #4 Quiet Watch — Recovery Readiness & Coworker Sync',
+        subtitle: 'A calmer overnight watch to practice Runbook verification and team rapport.',
+        steps: [
+          'Review Files (/Runbooks) and Calendar for upcoming posture briefings.',
+          'Use safe rollback or recovery workflows if clearing proof confirms maintenance.',
+        ],
+      };
+    case 5:
+      return {
+        title: 'Shift #5 Critical Night — Concurrent Queue Priority',
+        subtitle: 'Two active priorities may compete; prioritize active exfiltration or beacons.',
+        steps: [
+          'Use Asterion Chat if Marcus offers supervised verification on Friday Finance batch noise.',
+          'Document root cause and lessons learned in a Post-Incident Review before 06:00 handover.',
+        ],
+      };
+    default:
+      return null;
+  }
+}
+
 export function stepDesktopSimulation(
   desktop: DesktopState,
   soc: SocState,
@@ -391,8 +678,10 @@ export function stepDesktopSimulation(
       id: 'SD-302',
       title: 'Unexpected Midnight MFA Prompt Reported by Finance',
       category: 'Employee Support',
+      priority: 'High',
       requesterName: 'Hannah Kim',
       requesterDepartment: 'Finance & Payroll',
+      assignedTeam: 'Security Operations',
       assetId: hannahAlert.assetId,
       userRef: 'hannah.kim',
       relatedAlertId: hannahAlert.id,
@@ -401,15 +690,27 @@ export function stepDesktopSimulation(
       createdTimestamp: ts,
       summary:
         'Hannah Kim submitted an after-hours ticket reporting unexpected MFA login prompts she did not initiate.',
+      comments: [],
       shiftIndex,
     };
     next = pruneDesktopState({
       ...next,
       tickets: [ticket, ...next.tickets],
     });
+    next = appendDesktopNotification(next, {
+      title: 'New Service Desk Ticket #SD-302',
+      body: `Hannah Kim reported unexpected midnight MFA prompts (${hannahAlert.assetId}).`,
+      appId: 'service_desk',
+      day,
+      timestamp: ts,
+      read: false,
+      tone: 'warning',
+      relatedAlertId: hannahAlert.id,
+      relatedTicketId: 'SD-302',
+    });
   }
 
-  // Shift #2 non-cyber workplace ticket: Pantry espresso breaker (while Devon is around or noticed on floor)
+  // Shift #2 non-cyber workplace ticket: Pantry espresso breaker
   if (
     shiftIndex === 2 &&
     minuteOfDay === 23 * 60 + 40 &&
@@ -419,19 +720,23 @@ export function stepDesktopSimulation(
       id: 'FAC-204',
       title: 'Pantry Espresso Machine Breaker Tripped',
       category: 'Facility',
+      priority: 'Low',
       requesterName: 'Marcus Vance',
       requesterDepartment: 'Security Operations',
+      assignedTeam: 'Facilities',
       status: 'Open',
       createdDay: day,
       createdTimestamp: ts,
       summary:
         '4th-floor Pantry espresso outlet tripped again. Herbal tea kettle still works fine, or ask Devon in Server Vault before 23:50.',
+      comments: [],
       shiftIndex,
     };
     next = appendChatMessage(
       { ...next, tickets: [facTicket, ...next.tickets] },
       {
         npcId: 'npc_marcus',
+        channelId: 'chan_nightwatch',
         senderName: 'Marcus Vance',
         senderKind: 'npc',
         day,
@@ -442,6 +747,16 @@ export function stepDesktopSimulation(
         relatedTicketId: 'FAC-204',
       },
     );
+    next = appendDesktopNotification(next, {
+      title: 'Facility Ticket #FAC-204',
+      body: 'Pantry espresso breaker tripped — Marcus pinged #night-watch-floor.',
+      appId: 'chat',
+      day,
+      timestamp: ts,
+      read: false,
+      tone: 'info',
+      relatedTicketId: 'FAC-204',
+    });
   }
 
   // Shift #5 supervised verification assist offer for coaching-buffered Junior Analyst
@@ -457,6 +772,7 @@ export function stepDesktopSimulation(
   ) {
     next = appendChatMessage(next, {
       npcId: 'npc_marcus',
+      channelId: 'dm_marcus',
       senderName: 'Marcus Vance',
       senderKind: 'npc',
       day,
@@ -467,6 +783,16 @@ export function stepDesktopSimulation(
       relatedAlertId: payrollAlert!.id,
       isShift5AssistOffer: true,
       assistAccepted: false,
+    });
+    next = appendDesktopNotification(next, {
+      title: 'Marcus Vance Offered Assist',
+      body: `Check Asterion Chat: Marcus can verify ${payrollAlert!.id} while you triage.`,
+      appId: 'chat',
+      day,
+      timestamp: ts,
+      read: false,
+      tone: 'positive',
+      relatedAlertId: payrollAlert!.id,
     });
   }
 
@@ -521,6 +847,7 @@ export function acceptShift5SupervisedAssist(
     },
     {
       npcId: 'npc_marcus',
+      channelId: 'dm_marcus',
       senderName: 'Marcus Vance',
       senderKind: 'npc',
       day,

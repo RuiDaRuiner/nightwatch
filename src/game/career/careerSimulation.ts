@@ -1,3 +1,4 @@
+import { applyNpcTrustDelta } from '../npc/npcSimulation';
 import { SocState } from '../soc/types';
 import { formatCalendarDate, formatClockTime } from '../time/clock';
 import { DEFAULT_RETENTION_LIMITS, NpcState, RetentionLimits } from '../types';
@@ -761,10 +762,12 @@ export function applyMessageReply(
 
   let nextNpcs = npcs;
   if (choice.npcTrustDelta) {
-    nextNpcs = npcs.map((n) =>
-      n.id === choice.npcTrustDelta?.npcId
-        ? { ...n, trust: clamp100(n.trust + choice.npcTrustDelta.delta) }
-        : n,
+    nextNpcs = applyNpcTrustDelta(
+      npcs,
+      choice.npcTrustDelta.npcId,
+      choice.npcTrustDelta.delta,
+      `Replied on Mail: ${msg.subject}`,
+      timestamp,
     );
   }
 
@@ -1013,13 +1016,20 @@ export function applyShiftHandover(
     replyOptions: [],
   };
 
-  const nextNpcs = npcs.map((n) =>
-    n.id === 'npc_priya' || n.id === 'npc_marcus'
-      ? {
-          ...n,
-          trust: clamp100(n.trust + (qualityVerdict === 'Thorough' ? 3 : 1)),
-        }
-      : n,
+  const trustGain = qualityVerdict === 'Thorough' ? 3 : 1;
+  let nextNpcs = applyNpcTrustDelta(
+    npcs,
+    'npc_priya',
+    trustGain,
+    `Completed Shift #${shiftIndex} handover (${qualityVerdict})`,
+    timestamp,
+  );
+  nextNpcs = applyNpcTrustDelta(
+    nextNpcs,
+    'npc_marcus',
+    trustGain,
+    `Shared Shift #${shiftIndex} night watch`,
+    timestamp,
   );
 
   let nextCareer: CareerState = {
@@ -1179,7 +1189,120 @@ export function stepCareerSimulation(
       senderDepartment: 'Security Leadership',
       category: 'Review',
       subject: `Shift #${shiftIndex} Operations & Specialization Readiness`,
-      body: 'Thank you for covering the overnight watch. As you complete incidents and Post-Incident Reviews, Elena Park will run your check-in evaluation in the Career & Reviews tab. Once promoted to SOC Analyst, choose a focus track that matches how you want to grow at Asterion.',
+      body: 'Thank you for covering the overnight watch. As you complete incidents and Post-Incident Reviews, Elena Park will run your check-in evaluation in Desk & Team. Once promoted to SOC Analyst, choose a focus track that matches how you want to grow at Asterion.',
+      read: false,
+      replyOptions: [],
+    };
+    newMessages.push(msg);
+    next = {
+      ...next,
+      messages: [msg, ...next.messages].slice(0, 40),
+      nextMessageSeq: next.nextMessageSeq + 1,
+    };
+  }
+
+  // Story beat 4: Shift #1 facility & kitchen bulletin (adds realistic company life feel)
+  if (shiftIndex === 1 && totalSimMinutes >= 50 && !triggered.has('story_shift1_ops_note')) {
+    triggered.add('story_shift1_ops_note');
+    const msg: InternalMessage = {
+      id: `MSG-${next.nextMessageSeq}`,
+      simMinute: totalSimMinutes,
+      day,
+      timestamp: ts,
+      senderName: 'Asterion Workplace Ops',
+      senderRole: 'Facilities & Security',
+      senderDepartment: 'Facilities',
+      category: 'Operations',
+      subject: '4th Floor Pantry Restock & Overnight Badge Reminder',
+      body: 'Fresh herbal tea, cold brew canisters, and evening sandwiches are stocked in the 4th-floor Pantry. North glass acoustic seals were serviced this afternoon, and overnight lobby access remains restricted to authorized badge holders.',
+      read: false,
+      replyOptions: [],
+    };
+    newMessages.push(msg);
+    next = {
+      ...next,
+      messages: [msg, ...next.messages].slice(0, 40),
+      nextMessageSeq: next.nextMessageSeq + 1,
+    };
+  }
+
+  // Story beat 5: Shift #3 cloud/identity audit notice
+  if (shiftIndex >= 3 && !triggered.has('story_shift3_identity')) {
+    triggered.add('story_shift3_identity');
+    const msg: InternalMessage = {
+      id: `MSG-${next.nextMessageSeq}`,
+      simMinute: totalSimMinutes,
+      day,
+      timestamp: ts,
+      senderName: 'Elena Park',
+      senderRole: 'Incident Response Lead',
+      senderDepartment: 'Security Operations',
+      npcId: 'npc_elena',
+      category: 'Operations',
+      subject: 'Shift #3 Focus: Identity Hygiene & Service Desk Correlation',
+      body: 'Regional sales travel has increased VPN and MFA volume tonight. Cross-check employee reports in Service Desk (#SD-*) before deciding whether a session is legitimate travel or credential misuse.',
+      read: false,
+      replyOptions: [
+        {
+          id: 'shift3_ack',
+          label: 'Will correlate Service Desk #SD tickets with Identity logs',
+          replyBody: 'Got it, Elena — I will verify travel/employee tickets in Service Desk alongside Authentication events.',
+          reputationChanges: { socColleagues: 2, businessUnits: 1 },
+          npcTrustDelta: { npcId: 'npc_elena', delta: 2 },
+          collaborationDelta: 2,
+          consequenceSummary: 'Elena noted thorough identity-ticket correlation plan for Shift #3.',
+        },
+      ],
+    };
+    newMessages.push(msg);
+    next = {
+      ...next,
+      messages: [msg, ...next.messages].slice(0, 40),
+      nextMessageSeq: next.nextMessageSeq + 1,
+    };
+  }
+
+  // Story beat 6: Shift #4 Quiet Watch & patch status
+  if (shiftIndex >= 4 && !triggered.has('story_shift4_quiet')) {
+    triggered.add('story_shift4_quiet');
+    const msg: InternalMessage = {
+      id: `MSG-${next.nextMessageSeq}`,
+      simMinute: totalSimMinutes,
+      day,
+      timestamp: ts,
+      senderName: 'Devon Reyes',
+      senderRole: 'IT Systems Engineer',
+      senderDepartment: 'IT Operations',
+      npcId: 'npc_devon',
+      category: 'Operations',
+      subject: 'Weekly Posture Sync & Backup Vault Check',
+      body: 'Calm floor tonight so far. I cleared the backlog on workstation certificate renewals and verified AST-BKP-01 checksums. Good night to catch up on Runbooks, PIRs, or check-in chats.',
+      read: false,
+      replyOptions: [],
+    };
+    newMessages.push(msg);
+    next = {
+      ...next,
+      messages: [msg, ...next.messages].slice(0, 40),
+      nextMessageSeq: next.nextMessageSeq + 1,
+    };
+  }
+
+  // Story beat 7: Shift #5 Critical Night briefing
+  if (shiftIndex >= 5 && !triggered.has('story_shift5_critical')) {
+    triggered.add('story_shift5_critical');
+    const msg: InternalMessage = {
+      id: `MSG-${next.nextMessageSeq}`,
+      simMinute: totalSimMinutes,
+      day,
+      timestamp: ts,
+      senderName: 'Marcus Vance',
+      senderRole: 'Senior SOC Analyst',
+      senderDepartment: 'Security Operations',
+      npcId: 'npc_marcus',
+      category: 'Handover',
+      subject: 'Shift #5 High-Tempo Watch: Dual Queue Triage',
+      body: 'Friday close brings concurrent payroll jobs and external scan noise. Prioritize active beacons and data exfiltration indicators, and lean on our team chat if two alerts land at once.',
       read: false,
       replyOptions: [],
     };

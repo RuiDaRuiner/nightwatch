@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   Sliders,
 } from 'lucide-react';
+import { resolveToolAuthority } from '../../game/desktop/authority';
 import { DetectionRuleStatus } from '../../game/specializations/types';
 import { useNightwatchStore } from '../../game/store';
 
@@ -44,6 +45,8 @@ export function SocSpecializationsTab({
 
   const [subTab, setSubTab] = useState<SpecSubTab>('hunting');
   const [huntKeywords, setHuntKeywords] = useState<Record<string, string>>({});
+  const huntAuthority = resolveToolAuthority(career.rankId, 'threat_hunt');
+  const ruleTuningAuthority = resolveToolAuthority(career.rankId, 'rule_tuning');
 
   const subTabs: Array<{ id: SpecSubTab; label: string; count?: number }> = [
     {
@@ -141,7 +144,13 @@ export function SocSpecializationsTab({
       <div className="flex-1 overflow-y-auto p-5 space-y-4">
         {/* 1. Threat Hunting */}
         {subTab === 'hunting' && (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            {huntAuthority === 'locked' && (
+              <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
+                Autonomous Threat Hunting unlocks at Senior SOC Analyst rank. You can review hypothesis briefs while advancing through lower tiers.
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {specializations.hunts.map((hunt) => {
               const kw = huntKeywords[hunt.id] ?? hunt.keywordQuery;
               const matchedEvents = soc.events.filter((e) => hunt.matchedEventIds.includes(e.id));
@@ -218,16 +227,18 @@ export function SocSpecializationsTab({
                     <button
                       type="button"
                       data-testid={`run-hunt-${hunt.id}`}
+                      disabled={huntAuthority === 'locked'}
                       onClick={() => runThreatHunt(hunt.id, kw)}
-                      className="flex items-center gap-1.5 rounded bg-teal-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-teal-400 cursor-pointer whitespace-nowrap"
+                      className="flex items-center gap-1.5 rounded bg-teal-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-teal-400 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                     >
                       <Search className="h-3.5 w-3.5" />
-                      <span>Run Hunt</span>
+                      <span>{huntAuthority === 'locked' ? 'Senior Rank' : 'Run Hunt'}</span>
                     </button>
                   </div>
                 </section>
               );
             })}
+            </div>
           </div>
         )}
 
@@ -317,6 +328,11 @@ export function SocSpecializationsTab({
         {/* 3. Detection Engineering */}
         {subTab === 'detections' && (
           <div className="space-y-3">
+            {ruleTuningAuthority === 'locked' && (
+              <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
+                SIEM Detection Rule status changes &amp; threshold tuning unlock at SOC Analyst rank.
+              </div>
+            )}
             {specializations.detectionRules.map((rule) => (
               <section
                 key={rule.id}
@@ -357,10 +373,11 @@ export function SocSpecializationsTab({
                   <select
                     aria-label={`Rule status for ${rule.id}`}
                     value={rule.status}
+                    disabled={ruleTuningAuthority === 'locked'}
                     onChange={(e) =>
                       setDetectionRuleStatus(rule.id, e.target.value as DetectionRuleStatus)
                     }
-                    className="rounded border border-slate-700 bg-[#070d11] px-2.5 py-1.5 text-xs text-slate-200"
+                    className="rounded border border-slate-700 bg-[#070d11] px-2.5 py-1.5 text-xs text-slate-200 disabled:opacity-45"
                   >
                     <option value="Active">Active</option>
                     <option value="Testing">Testing</option>
@@ -370,12 +387,18 @@ export function SocSpecializationsTab({
                   <button
                     type="button"
                     data-testid={`tune-rule-${rule.id}`}
-                    disabled={rule.tuned}
+                    disabled={rule.tuned || ruleTuningAuthority === 'locked'}
                     onClick={() => tuneDetectionRule(rule.id)}
                     className="flex items-center gap-1.5 rounded border border-teal-500/50 bg-teal-500/15 px-3 py-1.5 text-xs font-medium text-teal-200 hover:bg-teal-500/25 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Sliders className="h-3.5 w-3.5" />
-                    <span>{rule.tuned ? 'Precision Tuned' : 'Tune Thresholds'}</span>
+                    <span>
+                      {rule.tuned
+                        ? 'Precision Tuned'
+                        : ruleTuningAuthority === 'locked'
+                          ? 'Analyst Rank'
+                          : 'Tune Thresholds'}
+                    </span>
                   </button>
                 </div>
               </section>

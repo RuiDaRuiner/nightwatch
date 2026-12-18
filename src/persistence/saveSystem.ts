@@ -2,6 +2,7 @@ import { normalizeAtmosphereState } from '../game/atmosphere/atmosphereSimulatio
 import { getRankDef, normalizeCareerState } from '../game/career/careerSimulation';
 import { normalizeDesktopState } from '../game/desktop/desktopSimulation';
 import { normalizeEndgameState } from '../game/endgame/endgameSimulation';
+import { normalizeEventDirectorState } from '../game/events/eventDirector';
 import { createInitialNpcs, inferRelationshipTier, normalizeNpcState } from '../game/npc/npcSimulation';
 import { normalizeOperationsState } from '../game/operations/operationsSimulation';
 import { createInitialSocState, normalizeSocState } from '../game/soc/socSimulation';
@@ -48,8 +49,13 @@ export const DEFAULT_SETTINGS: GameSettings = {
   audio: {
     muted: false,
     masterVolume: 0.65,
+    musicVolume: 0.55,
     ambienceVolume: 0.5,
     sfxVolume: 0.75,
+    adaptiveAudioEnabled: true,
+    environmentalAudioEnabled: true,
+    paranormalEventsEnabled: true,
+    horrorIntensity: 0.5,
   },
   needReminders: true,
   highContrastHud: false,
@@ -360,6 +366,7 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       endgame,
       atmosphere,
       desktop,
+      events: normalizeEventDirectorState(candidate.events),
       settings: normalizeSettings(candidate.settings),
     };
   }

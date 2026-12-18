@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Award, CheckCircle2, Send, Sparkles, Users } from 'lucide-react';
+import { resolveToolAuthority } from '../../game/desktop/authority';
 import { formatNpcActivityLabel } from '../../game/npc/npcSimulation';
 import { useNightwatchStore } from '../../game/store';
 import { formatClockTime } from '../../game/time/clock';
@@ -43,10 +44,12 @@ export function SocTeamTab({
 }) {
   const npcs = useNightwatchStore((s) => s.npcs);
   const soc = useNightwatchStore((s) => s.soc);
+  const career = useNightwatchStore((s) => s.career);
   const operations = useNightwatchStore((s) => s.operations);
   const delegateAlert = useNightwatchStore((s) => s.delegateAlert);
   const mentorNpc = useNightwatchStore((s) => s.mentorNpc);
 
+  const delegationAuthority = resolveToolAuthority(career.rankId, 'delegation');
   const openAlerts = soc.alerts.filter((a) => a.status !== 'Closed');
   const [selectedAlertsByNpc, setSelectedAlertsByNpc] = useState<Record<string, string>>({});
 
@@ -243,7 +246,11 @@ export function SocTeamTab({
                     onChange={(e) =>
                       setSelectedAlertsByNpc((prev) => ({ ...prev, [npc.id]: e.target.value }))
                     }
-                    disabled={Boolean(profile.assignedAlertId) || openAlerts.length === 0}
+                    disabled={
+                      delegationAuthority === 'locked' ||
+                      Boolean(profile.assignedAlertId) ||
+                      openAlerts.length === 0
+                    }
                     className="w-full rounded border border-slate-700 bg-[#070d11] px-2.5 py-1.5 text-xs text-slate-200 focus:border-teal-500 focus:outline-none disabled:opacity-50"
                   >
                     {openAlerts.length === 0 ? (
@@ -259,7 +266,13 @@ export function SocTeamTab({
                   <button
                     type="button"
                     data-testid={`delegate-btn-${npc.id}`}
+                    title={
+                      delegationAuthority === 'locked'
+                        ? 'Alert delegation unlocks at SOC Analyst rank'
+                        : undefined
+                    }
                     disabled={
+                      delegationAuthority === 'locked' ||
                       Boolean(profile.assignedAlertId) ||
                       !candidateAlertId ||
                       profile.workload >= 90
@@ -268,7 +281,7 @@ export function SocTeamTab({
                     className="flex items-center gap-1.5 rounded border border-teal-500/50 bg-teal-500/15 px-3 py-1.5 text-xs font-medium text-teal-200 hover:bg-teal-500/25 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>Delegate</span>
+                    <span>{delegationAuthority === 'locked' ? 'Analyst Rank' : 'Delegate'}</span>
                   </button>
                 </div>
 

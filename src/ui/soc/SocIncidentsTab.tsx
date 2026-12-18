@@ -15,6 +15,10 @@ import {
   computeBlastRadius,
 } from '../../game/soc/responseCatalog';
 import {
+  resolveActionAuthority,
+  resolveToolAuthority,
+} from '../../game/desktop/authority';
+import {
   DefensiveResponseId,
   IncidentStatus,
   UnifiedTimelineItem,
@@ -54,21 +58,32 @@ export function SocIncidentsTab({
   onOpenReport,
 }: SocIncidentsTabProps) {
   const soc = useNightwatchStore((s) => s.soc);
+  const career = useNightwatchStore((s) => s.career);
+  const desktop = useNightwatchStore((s) => s.desktop);
   const setIncidentStatus = useNightwatchStore((s) => s.setIncidentStatus);
   const setIncidentNotes = useNightwatchStore((s) => s.setIncidentNotes);
   const correlateAlertToIncident = useNightwatchStore((s) => s.correlateAlertToIncident);
-  const executeIncidentResponse = useNightwatchStore((s) => s.executeIncidentResponse);
-  const rollbackIncidentResponse = useNightwatchStore((s) => s.rollbackIncidentResponse);
+  const requestActionWithAuthority = useNightwatchStore((s) => s.requestActionWithAuthority);
+  const requestRollbackWithAuthority = useNightwatchStore((s) => s.requestRollbackWithAuthority);
   const toggleIncidentValidation = useNightwatchStore((s) => s.toggleIncidentValidation);
   const generateReportForIncident = useNightwatchStore((s) => s.generateReportForIncident);
 
   const [selectedActionId, setSelectedActionId] =
     useState<DefensiveResponseId>('isolate_endpoint');
   const [targetInput, setTargetInput] = useState('');
+  const [rollbackNotes, setRollbackNotes] = useState<Record<string, string>>({});
+  const [authFeedback, setAuthFeedback] = useState<{
+    executed: boolean;
+    decision: string;
+    reason: string;
+  } | null>(null);
   const [linkCandidateId, setLinkCandidateId] = useState('');
   const [timelineFilter, setTimelineFilter] = useState<
     'All' | UnifiedTimelineItem['kind']
   >('All');
+
+  const actionAuthority = resolveActionAuthority(career.rankId, selectedActionId);
+  const rollbackAuthority = resolveToolAuthority(career.rankId, 'rollback');
 
   const active =
     soc.incidents.find((i) => i.id === selectedIncidentId) ?? soc.incidents[0];
@@ -326,14 +341,31 @@ export function SocIncidentsTab({
 
             {/* Defensive Response Console */}
             <section className="rounded border border-teal-900/60 bg-[#0a1317] p-4 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-300">
                   <Shield className="h-4 w-4" />
                   <span>Defensive Response Console</span>
                 </div>
-                <span className="text-[11px] text-slate-400">
-                  {active.executedActions.length} action(s) logged
-                </span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span
+                    className={`rounded border px-2 py-0.5 font-medium ${
+                      actionAuthority === 'independent'
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                        : actionAuthority === 'senior_auth'
+                          ? 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+                          : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+                    }`}
+                  >
+                    {actionAuthority === 'independent'
+                      ? 'Independent Authority'
+                      : actionAuthority === 'senior_auth'
+                        ? 'Requires Senior Sign-Off'
+                        : 'Locked at Current Rank'}
+                  </span>
+                  <span className="text-slate-400">
+                    {active.executedActions.length} action(s) logged
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
@@ -350,14 +382,25 @@ export function SocIncidentsTab({
                     onChange={(e) => {
                       setSelectedActionId(e.target.value as DefensiveResponseId);
                       setTargetInput('');
+                      setAuthFeedback(null);
                     }}
                     className="w-full rounded border border-slate-700 bg-[#050a0d] px-3 py-1.5 text-xs text-slate-100"
                   >
-                    {DEFENSIVE_ACTIONS.map((act) => (
-                      <option key={act.id} value={act.id}>
-                        [{act.category}] {act.label}
-                      </option>
-                    ))}
+                    {DEFENSIVE_ACTIONS.map((act) => {
+                      const auth = resolveActionAuthority(career.rankId, act.id);
+                      const tag =
+                        auth === 'locked'
+                          ? ' [Locked]'
+                          : auth === 'senior_auth'
+                            ? ' [Senior Auth]'
+                            : '';
+                      return (
+                        <option key={act.id} value={act.id}>
+                          [{act.category}] {act.label}
+                          {tag}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -382,19 +425,40 @@ export function SocIncidentsTab({
                   <button
                     type="button"
                     data-testid="execute-response-btn"
-                    onClick={() =>
-                      executeIncidentResponse(
+                    disabled={actionAuthority === 'locked'}
+                    onClick={() => {
+                      const res = requestActionWithAuthority(
                         active.id,
                         selectedActionId,
                         targetInput.trim() || suggestedTarget,
-                      )
-                    }
-                    className="w-full rounded border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                        active.linkedAlertIds[0],
+                      );
+                      setAuthFeedback(res);
+                    }}
+                    className="w-full rounded border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                   >
-                    Execute
+                    {actionAuthority === 'senior_auth'
+                      ? 'Request Auth'
+                      : actionAuthority === 'locked'
+                        ? 'Locked'
+                        : 'Execute'}
                   </button>
                 </div>
               </div>
+
+              {authFeedback && (
+                <div
+                  data-testid="authority-feedback-banner"
+                  className={`rounded border px-3 py-2 text-xs ${
+                    authFeedback.executed
+                      ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                      : 'border-amber-500/50 bg-amber-950/35 text-amber-100'
+                  }`}
+                >
+                  <span className="font-semibold">{authFeedback.decision}:</span>{' '}
+                  {authFeedback.reason}
+                </div>
+              )}
 
               {/* Action Trade-off Preview */}
               <div className="rounded border border-slate-800 bg-[#060c10] p-3 text-xs space-y-1.5">
@@ -442,47 +506,104 @@ export function SocIncidentsTab({
                   {active.executedActions.map((act) => (
                     <div
                       key={act.id}
-                      className="flex flex-wrap items-start justify-between gap-2 rounded border border-slate-800 bg-[#070d11] p-2.5 text-xs"
+                      className="flex flex-col gap-2 rounded border border-slate-800 bg-[#070d11] p-2.5 text-xs"
                     >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-tabular text-teal-300">{act.id}</span>
-                          <span className="font-medium text-slate-100">{act.label}</span>
-                          <span className="font-mono-tabular text-amber-200">{act.targetRef}</span>
-                          <span className="font-mono-tabular text-[11px] text-slate-500">
-                            {act.timestamp}
-                          </span>
-                          <span
-                            className={`rounded border px-1.5 py-0.5 text-[10px] ${
-                              act.status === 'Applied'
-                                ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
-                                : 'border-slate-700 bg-slate-900 text-slate-400'
-                            }`}
-                          >
-                            {act.status}
-                          </span>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-tabular text-teal-300">{act.id}</span>
+                            <span className="font-medium text-slate-100">{act.label}</span>
+                            <span className="font-mono-tabular text-amber-200">{act.targetRef}</span>
+                            <span className="font-mono-tabular text-[11px] text-slate-500">
+                              {act.timestamp}
+                            </span>
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                                act.status === 'Applied'
+                                  ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
+                                  : 'border-slate-700 bg-slate-900 text-slate-400'
+                              }`}
+                            >
+                              {act.status}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">{act.businessImpactNote}</div>
+                          {act.prematureWarning && (
+                            <div className="flex items-center gap-1.5 text-[11px] text-amber-300">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>{act.prematureWarning}</span>
+                            </div>
+                          )}
                         </div>
-                        <div className="text-[11px] text-slate-400">{act.businessImpactNote}</div>
-                        {act.prematureWarning && (
-                          <div className="flex items-center gap-1.5 text-[11px] text-amber-300">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span>{act.prematureWarning}</span>
+
+                        {act.reversible && act.status === 'Applied' && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {rollbackAuthority === 'senior_auth' && (
+                              <input
+                                type="text"
+                                aria-label={`Clearing rationale for ${act.id}`}
+                                value={rollbackNotes[act.id] ?? ''}
+                                onChange={(e) =>
+                                  setRollbackNotes((prev) => ({
+                                    ...prev,
+                                    [act.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Clearing rationale (ticket / FP)..."
+                                className="w-48 rounded border border-slate-700 bg-[#050a0d] px-2 py-1 text-[11px] text-slate-200 placeholder-slate-500"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = requestRollbackWithAuthority(
+                                  active.id,
+                                  act.id,
+                                  rollbackNotes[act.id] ?? '',
+                                );
+                                setAuthFeedback(res);
+                              }}
+                              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:border-amber-400 cursor-pointer whitespace-nowrap"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>
+                                {rollbackAuthority === 'senior_auth'
+                                  ? 'Request Rollback'
+                                  : 'Rollback'}
+                              </span>
+                            </button>
                           </div>
                         )}
                       </div>
-
-                      {act.reversible && act.status === 'Applied' && (
-                        <button
-                          type="button"
-                          onClick={() => rollbackIncidentResponse(active.id, act.id)}
-                          className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-amber-400 cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>Rollback</span>
-                        </button>
-                      )}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {desktop.authorizationLog.some((r) => r.incidentId === active.id) && (
+                <div className="space-y-1.5 border-t border-slate-800/80 pt-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Senior Authorization Audit Log
+                  </div>
+                  {desktop.authorizationLog
+                    .filter((r) => r.incidentId === active.id)
+                    .slice(0, 4)
+                    .map((rec) => (
+                      <div
+                        key={rec.id}
+                        className="rounded border border-slate-800 bg-[#060c10] px-2.5 py-1.5 text-[11px] text-slate-300"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono-tabular text-teal-300">
+                            {rec.id} · {rec.requestKind} ({rec.actionId})
+                          </span>
+                          <span className="text-amber-300">
+                            {rec.status} · {rec.reviewerName}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-slate-400">{rec.reason}</div>
+                      </div>
+                    ))}
                 </div>
               )}
             </section>
