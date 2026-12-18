@@ -52,6 +52,7 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef(audioEngine);
   audioRef.current = audioEngine;
+  const lastAudioCueSeqRef = useRef<number>(0);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
 
   useEffect(() => {
@@ -70,8 +71,17 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
     let officeScene: ReturnType<typeof buildOfficeScene> | null = null;
     let lightingRig: ReturnType<typeof createOfficeLightingRig> | null = null;
     let playerRig: CharacterRig | null = null;
+    type NpcLiveTrack = {
+      pos: Vec2;
+      facing: number;
+      lastTargetPos: Vec2;
+      lastPath: Vec2[];
+      lastPathIndex: number;
+      queue: Vec2[];
+    };
+    const NPC_BASE_WALK_SPEED = 1.65;
     const npcRigs = new Map<string, CharacterRig>();
-    const npcLiveState = new Map<string, { pos: Vec2; facing: number }>();
+    const npcLiveState = new Map<string, NpcLiveTrack>();
     let isSoftwareGl = false;
     let contextLost = false;
 
@@ -165,7 +175,14 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         rig.group.visible = npc.onDuty && npc.activity !== 'off_duty';
         scene.add(rig.group);
         npcRigs.set(npc.id, rig);
-        npcLiveState.set(npc.id, { pos: { ...npc.position }, facing: npc.facing });
+        npcLiveState.set(npc.id, {
+          pos: { ...npc.position },
+          facing: npc.facing,
+          lastTargetPos: { ...npc.position },
+          lastPath: npc.path,
+          lastPathIndex: npc.pathIndex,
+          queue: [],
+        });
       }
 
       if (!isSoftwareGl) {
@@ -522,9 +539,10 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         }
       }
 
-      // Smoothly update all NPC rigs
+      // Smoothly update all NPC rigs along discrete sim-minute waypoint steps
       let typingStaffCount = 0;
-      const npcAlpha = 1 - Math.exp(-12 * dt);
+      const speedMult = freshStore.clock.paused ? 0 : freshStore.clock.speedMultiplier;
+      const turnAlpha = 1 - Math.exp(-10 * dt);
       freshStore.npcs.forEach((npcTarget, idx) => {
         if (npcTarget.onDuty && npcTarget.activity !== 'off_duty' && npcTarget.animState === 'typing') {
           typingStaffCount++;
@@ -539,28 +557,127 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           rig.group.visible = false;
           live.pos = { ...npcTarget.position };
           live.facing = npcTarget.facing;
+          live.lastTargetPos = { ...npcTarget.position };
+          live.lastPath = npcTarget.path;
+          live.lastPathIndex = npcTarget.pathIndex;
+          live.queue = [];
           return;
         }
 
         if (!rig.group.visible) {
-          // Teleport cleanly on arrival from off-duty rather than lerping across room
+          // Place cleanly on arrival from off-duty rather than walking across room
           live.pos = { ...npcTarget.position };
           live.facing = npcTarget.facing;
+          live.lastTargetPos = { ...npcTarget.position };
+          live.lastPath = npcTarget.path;
+          live.lastPathIndex = npcTarget.pathIndex;
+          live.queue = [];
         }
         rig.group.visible = true;
 
+        // Detect new discrete sim-minute position update and enqueue intermediate path waypoints
+        const targetMovedDist = Math.hypot(
+          npcTarget.position.x - live.lastTargetPos.x,
+          npcTarget.position.z - live.lastTargetPos.z,
+        );
+        if (targetMovedDist > 0.02) {
+          if (targetMovedDist > 8.5) {
+            // Instant snap on save load / career reset / large teleport
+            live.pos = { ...npcTarget.position };
+            live.facing = npcTarget.facing;
+            live.queue = [];
+          } else {
+            const pushPoint = (pt: Vec2) => {
+              const tail = live.queue.length > 0 ? live.queue[live.queue.length - 1] : live.pos;
+              if (Math.hypot(pt.x - tail.x, pt.z - tail.z) > 0.04) {
+                live.queue.push({ x: pt.x, z: pt.z });
+              }
+            };
+            if (npcTarget.path.length > 0 && npcTarget.path === live.lastPath) {
+              for (let i = live.lastPathIndex; i < npcTarget.pathIndex; i++) {
+                const node = npcTarget.path[i];
+                if (node) pushPoint(node);
+              }
+            } else if (
+              live.lastPath.length > 0 &&
+              npcTarget.path.length === 0 &&
+              live.lastPathIndex < live.lastPath.length
+            ) {
+              for (let i = live.lastPathIndex; i < live.lastPath.length; i++) {
+                const node = live.lastPath[i];
+                if (node) pushPoint(node);
+              }
+            }
+            pushPoint(npcTarget.position);
+          }
+          live.lastTargetPos = { ...npcTarget.position };
+          live.lastPath = npcTarget.path;
+          live.lastPathIndex = npcTarget.pathIndex;
+        } else if (npcTarget.path !== live.lastPath || npcTarget.pathIndex !== live.lastPathIndex) {
+          live.lastPath = npcTarget.path;
+          live.lastPathIndex = npcTarget.pathIndex;
+        }
+
         const prevX = live.pos.x;
         const prevZ = live.pos.z;
-        live.pos.x = THREE.MathUtils.lerp(live.pos.x, npcTarget.position.x, npcAlpha);
-        live.pos.z = THREE.MathUtils.lerp(live.pos.z, npcTarget.position.z, npcAlpha);
-        live.facing = lerpAngle(live.facing, npcTarget.facing, npcAlpha);
+        let isVisuallyWalking = false;
+
+        if (live.queue.length > 0 && freshStore.phase === 'playing' && !freshStore.clock.paused) {
+          // Compute total queued distance so we smoothly catch up if ever >1 sim step behind
+          let totalDist = 0;
+          let cx = live.pos.x;
+          let cz = live.pos.z;
+          for (const wp of live.queue) {
+            totalDist += Math.hypot(wp.x - cx, wp.z - cz);
+            cx = wp.x;
+            cz = wp.z;
+          }
+          const oneStepDist = NPC_BASE_WALK_SPEED * 2.0;
+          const catchup = totalDist > oneStepDist * 1.15 ? Math.min(2.2, totalDist / oneStepDist) : 1;
+          let remaining = NPC_BASE_WALK_SPEED * speedMult * catchup * dt;
+
+          while (remaining > 0 && live.queue.length > 0) {
+            const next = live.queue[0];
+            const dx = next.x - live.pos.x;
+            const dz = next.z - live.pos.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 0.02) {
+              live.pos.x = next.x;
+              live.pos.z = next.z;
+              live.queue.shift();
+              continue;
+            }
+            const targetHeading = Math.atan2(dx, dz);
+            live.facing = lerpAngle(live.facing, targetHeading, Math.min(1, turnAlpha * 1.4));
+            if (dist <= remaining) {
+              live.pos.x = next.x;
+              live.pos.z = next.z;
+              remaining -= dist;
+              live.queue.shift();
+            } else {
+              live.pos.x += (dx / dist) * remaining;
+              live.pos.z += (dz / dist) * remaining;
+              remaining = 0;
+            }
+          }
+          isVisuallyWalking = true;
+        } else if (live.queue.length === 0) {
+          live.facing = lerpAngle(live.facing, npcTarget.facing, turnAlpha);
+        }
+
         const movedDist = Math.hypot(live.pos.x - prevX, live.pos.z - prevZ);
+        const visualAnim =
+          isVisuallyWalking && movedDist > 0.0005
+            ? 'walk'
+            : live.queue.length > 0
+              ? 'idle'
+              : npcTarget.animState;
 
         rig.group.position.set(live.pos.x, 0, live.pos.z);
         rig.group.rotation.y = live.facing;
         updateCharacterRigAnimation(
           rig,
-          npcTarget.animState,
+          visualAnim,
           dt,
           movedDist,
           elapsedTime + idx * 1.4,
@@ -588,24 +705,63 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           officeScene.highlightRing.visible = false;
         }
 
-        // Weather-driven exterior rain particles (static atmospheric mist if reducedMotion)
+        // Weather-driven exterior rain streaks (static if reducedMotion)
         if (officeScene.rainPoints) {
-          officeScene.rainPoints.visible = rainStrength > 0.25;
-          officeScene.rainMat.opacity = Math.min(0.85, rainStrength * (reducedMotion ? 0.45 : 0.72));
-          if (rainStrength > 0.25 && !reducedMotion) {
+          const isPrecip =
+            freshStore.weather.condition === 'Light Rain' ||
+            freshStore.weather.condition === 'Heavy Rain' ||
+            freshStore.weather.condition === 'Thunderstorm';
+          const showRain = isPrecip && rainStrength > 0.2;
+          officeScene.rainPoints.visible = showRain;
+          officeScene.rainMat.opacity = Math.min(0.75, rainStrength * (reducedMotion ? 0.35 : 0.62));
+          if (showRain && !reducedMotion) {
             const posAttr = officeScene.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
             const arr = posAttr.array as Float32Array;
-            const fallSpeed = 5.5 + rainStrength * 6.5;
-            const windX = freshStore.weather.windStrength * 1.8;
-            for (let i = 0; i < arr.length; i += 3) {
-              arr[i] += dt * windX;
-              arr[i + 1] -= dt * fallSpeed;
-              if (arr[i] > 16) arr[i] = -16;
-              if (arr[i + 1] < 0) arr[i + 1] = 5.0;
+            const fallSpeed = 6.2 + rainStrength * 7.5;
+            const windX = freshStore.weather.windStrength * 2.1;
+            const leanX = -0.03 - windX * 0.02;
+            for (let i = 0; i < arr.length; i += 6) {
+              const streakLen = arr[i + 1] - arr[i + 4];
+              let x = arr[i] + dt * windX;
+              let y = arr[i + 1] - dt * fallSpeed;
+              if (x > 16) x = -16;
+              if (x < -16) x = 16;
+              if (y < 0) y = 5.2;
+              arr[i] = x;
+              arr[i + 1] = y;
+              arr[i + 3] = x + leanX;
+              arr[i + 4] = y - Math.max(0.24, Math.min(0.55, streakLen));
             }
             posAttr.needsUpdate = true;
           }
         }
+
+        const totalMin = freshStore.clock.totalMinutes;
+        const evEffects = freshStore.events.activeEffects;
+        const powerOutage = evEffects.powerOutageUntilMin > totalMin;
+        const emergencyLighting =
+          evEffects.emergencyLightingUntilMin > totalMin || powerOutage;
+
+        // Subtle living emissive feedback (server racks, active monitors, warm desk lamps)
+        if (!reducedMotion) {
+          officeScene.serverLedMats.teal.emissiveIntensity = powerOutage
+            ? 0.25
+            : 1.05 + Math.sin(elapsedTime * 2.2) * 0.28;
+          officeScene.serverLedMats.amber.emissiveIntensity = powerOutage
+            ? 0.95 + Math.sin(elapsedTime * 4.5) * 0.35
+            : 0.95 + Math.sin(elapsedTime * 1.4 + 1.2) * 0.25;
+          officeScene.monitorScreenMat.emissiveIntensity = powerOutage
+            ? 0.55
+            : 0.88 + Math.sin(elapsedTime * 0.9) * 0.08;
+        } else {
+          officeScene.serverLedMats.teal.emissiveIntensity = powerOutage ? 0.25 : 1.15;
+          officeScene.serverLedMats.amber.emissiveIntensity = 1.05;
+          officeScene.monitorScreenMat.emissiveIntensity = powerOutage ? 0.55 : 0.9;
+        }
+        const lampGlow = powerOutage ? 0.22 : 0.65;
+        officeScene.lampShadeMats.forEach((m) => {
+          m.emissiveIntensity = lampGlow;
+        });
 
         // Update dynamic Day/Night & weather lighting
         lightingRig.updateForTimeOfDay(
@@ -614,6 +770,7 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           reducedMotion,
           freshStore.weather,
           officeScene.skylineMat,
+          { powerOutage, emergencyLighting },
         );
 
         // Camera Choreography (Title Flyover vs Elevated 3/4 Zones vs Workstation Close-Up)
@@ -667,16 +824,19 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         camera.lookAt(_currentLook);
       }
 
-      // Update layered procedural audio ambience
-      const currentRoomNow = getRoomForPosition(livePlayerPos);
+      // Update adaptive layered procedural audio ambience
       if (freshStore.phase === 'playing') {
-        audioRef.current.updateAmbience(
+        audioRef.current.updateAdaptiveState(
           dt,
-          rainStrength,
+          freshStore.audioSnapshot,
           typingStaffCount,
-          freshStore.weather.windStrength,
-          currentRoomNow === 'server_room',
+          freshStore.weather.condition,
         );
+        const cue = freshStore.lastAudioCue;
+        if (cue && cue.seq > lastAudioCueSeqRef.current) {
+          lastAudioCueSeqRef.current = cue.seq;
+          audioRef.current.play(cue.cue);
+        }
       }
 
       // Sync player coords to Zustand at ~8Hz or immediately on room change

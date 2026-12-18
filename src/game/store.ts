@@ -1,5 +1,9 @@
 import { create } from 'zustand';
-import { AudioDirectorSnapshot, evaluateAudioDirector } from './audio/audioDirector';
+import {
+  AudioDirectorSnapshot,
+  AudioMoodState,
+  evaluateAudioDirector,
+} from './audio/audioDirector';
 import { SoundEffectType } from './audio/audioEngine';
 import {
   INITIAL_PLAYER_SPAWN,
@@ -15,6 +19,7 @@ import {
   applySocialTalkEffect,
   applyTeaEffect,
   applyWaterEffect,
+  canDrinkBeverage,
   createInitialNeeds,
 } from './needs/needs';
 import {
@@ -32,10 +37,7 @@ import {
   stepCareerSimulation,
 } from './career/careerSimulation';
 import {
-  AwosAppId,
-  ChatChannelId,
   DesktopState,
-  DesktopWindowBounds,
   SeniorAuthDecisionStatus,
   ServiceDeskStatus,
 } from './desktop/types';
@@ -49,11 +51,8 @@ import {
   acceptShift5SupervisedAssist,
   appendAuthorizationRecord,
   appendChatMessage,
-  appendDesktopNotification,
   createInitialDesktopState,
-  inferChatChannelForMessage,
   normalizeDesktopState,
-  pruneDesktopState,
   recordHandoverFileInDesktop,
   recordPirFileInDesktop,
   selectNextShiftArchetype,
@@ -63,9 +62,9 @@ import {
 import { CareerSpecialization, CareerState } from './career/types';
 import {
   ENTRANCE_SPOT,
-  applyNpcTrustDelta,
   buildNpcDialogue,
   createInitialNpcs,
+  inferRelationshipTier,
   normalizeNpcState,
   stepAllNpcs,
 } from './npc/npcSimulation';
@@ -223,6 +222,7 @@ export interface NightwatchStore {
   atmosphere: AtmosphereState;
   events: EventDirectorState;
   audioSnapshot: AudioDirectorSnapshot;
+  lastAudioCue: { seq: number; cue: SoundEffectType } | null;
   desktop: DesktopState;
   simTimeAccumulator: number;
   settings: GameSettings;
@@ -321,6 +321,8 @@ export interface NightwatchStore {
 
   // Phase 9 Atmosphere & Mystery Actions
   toggleOptionalMystery: (enabled: boolean) => void;
+
+  // Phase 10 Dynamic Event Director Actions
   resolveEventChoice: (instanceId: string, choiceId: string) => void;
 
   // Phase 10.1 Authority Engine & Cross-App Actions
@@ -338,49 +340,12 @@ export interface NightwatchStore {
   acceptMarcusShift5Assist: (alertId: string) => { ok: boolean; error?: string };
   updateAwosState: (patch: Partial<DesktopState['awos']>) => void;
   markDesktopChatRead: (chatId: string) => void;
-
-  // Phase 10.2–10.5 AWOS Desktop & Cross-App Actions
-  openAwosApp: (
-    appId: AwosAppId,
-    opts?: {
-      alertId?: string;
-      incidentId?: string;
-      socTab?: DesktopState['awos']['activeSocTab'];
-    },
-  ) => void;
-  closeAwosApp: (appId: AwosAppId) => void;
-  minimizeAwosApp: (appId: AwosAppId) => void;
-  focusAwosApp: (appId: AwosAppId) => void;
-  toggleMaximizeAwosApp: (appId: AwosAppId) => void;
-  updateAwosWindowBounds: (appId: AwosAppId, bounds: DesktopWindowBounds) => void;
-  cycleAwosWindowFocus: () => void;
-  sendDesktopChatMessage: (
-    channelId: ChatChannelId,
-    body: string,
-    relatedAlertId?: string,
-  ) => void;
-  sendDesktopEmail: (
-    to: string,
-    subject: string,
-    body: string,
-    draftId?: string,
-    relatedAlertId?: string,
-  ) => void;
-  saveDesktopMailDraft: (to: string, subject: string, body: string, draftId?: string) => void;
-  deleteDesktopMailDraft: (draftId: string) => void;
-  toggleArchiveMail: (messageId: string) => void;
-  addServiceDeskComment: (ticketId: string, body: string) => void;
+  markAllCommsRead: () => void;
   updateServiceDeskTicketStatus: (
     ticketId: string,
     status: ServiceDeskStatus,
-    note?: string,
+    resolutionNote?: string,
   ) => void;
-  createArchiveNoteFile: (title: string, content: string) => void;
-  toggleCalendarEntryComplete: (entryId: string) => void;
-  markPortalAnnouncementRead: (annId: string) => void;
-  dismissDesktopNotification: (notifId: string) => void;
-  markAllDesktopNotificationsRead: () => void;
-  dismissOnboardingForShift: (shiftIndex: number) => void;
 
   updateSettings: (updater: (prev: GameSettings) => GameSettings) => void;
   buildSaveSnapshot: (slotId: string, label: string) => SaveGame;
@@ -405,9 +370,40 @@ function createInitialPlayer(name = 'Alex Mercer'): PlayerState {
 }
 
 let bannerSeq = 1;
+let audioCueSeq = 1;
 let sessionEpoch = 0;
 let activeTransitionToken = 0;
 let pendingTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function computeAudioSnapshot(input: {
+  phase: GamePhase;
+  playMode: PlayMode;
+  clock: SimulationClock;
+  player: PlayerState;
+  weather: WeatherState;
+  npcs: NpcState[];
+  soc: SocState;
+  events: EventDirectorState;
+  settings: GameSettings;
+  activeDialogue: ActiveDialogue | null;
+  feedbackBanner: FeedbackBanner | null;
+  previousMood?: AudioMoodState;
+}): AudioDirectorSnapshot {
+  return evaluateAudioDirector({
+    phase: input.phase,
+    playMode: input.playMode,
+    totalMinutes: input.clock.totalMinutes,
+    playerRoom: input.player.currentRoom,
+    weather: input.weather,
+    npcs: input.npcs,
+    soc: input.soc,
+    events: input.events,
+    settings: input.settings.audio,
+    dialogueOpen: Boolean(input.activeDialogue),
+    hasWarningBanner: input.feedbackBanner?.tone === 'warning',
+    previousMood: input.previousMood,
+  });
+}
 
 function cancelPendingAsyncTransitions(): void {
   activeTransitionToken++;
@@ -634,48 +630,48 @@ function advanceTimeConsumingSystems(
   );
 }
 
-export const useNightwatchStore = create<NightwatchStore>((set, get) => {
-  const initialSeed = 1998;
-  const initialClock = createInitialClock();
-  const initialWeather = createInitialWeatherState(initialSeed);
-  const initialPlayer = createInitialPlayer();
-  const initialNpcs = createInitialNpcs();
-  const initialSoc = createInitialSocState();
-  const initialEvents = createInitialEventDirectorState();
-  const initialSettings = loadPersistedSettings();
-  const initialAudioSnapshot = evaluateAudioDirector({
-    phase: 'title',
-    playMode: 'office',
-    totalMinutes: initialClock.totalMinutes,
-    playerRoom: initialPlayer.currentRoom,
-    weather: initialWeather,
-    npcs: initialNpcs,
-    soc: initialSoc,
-    events: initialEvents,
-    settings: initialSettings.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-
-  return {
+const INITIAL_SETTINGS_LOADED = loadPersistedSettings();
+const INITIAL_PLAYER = createInitialPlayer();
+const INITIAL_NPCS = createInitialNpcs();
+const INITIAL_CLOCK = createInitialClock();
+const INITIAL_WEATHER = createInitialWeatherState(1998);
+const INITIAL_SOC = createInitialSocState();
+const INITIAL_EVENTS = createInitialEventDirectorState();
+const INITIAL_AUDIO_SNAPSHOT = computeAudioSnapshot({
   phase: 'title',
   playMode: 'office',
-  seed: initialSeed,
-  clock: initialClock,
-  weather: initialWeather,
-  player: initialPlayer,
-  npcs: initialNpcs,
-  soc: initialSoc,
+  clock: INITIAL_CLOCK,
+  player: INITIAL_PLAYER,
+  weather: INITIAL_WEATHER,
+  npcs: INITIAL_NPCS,
+  soc: INITIAL_SOC,
+  events: INITIAL_EVENTS,
+  settings: INITIAL_SETTINGS_LOADED,
+  activeDialogue: null,
+  feedbackBanner: null,
+  previousMood: 'Calm',
+});
+
+export const useNightwatchStore = create<NightwatchStore>((set, get) => ({
+  phase: 'title',
+  playMode: 'office',
+  seed: 1998,
+  clock: INITIAL_CLOCK,
+  weather: INITIAL_WEATHER,
+  player: INITIAL_PLAYER,
+  npcs: INITIAL_NPCS,
+  soc: INITIAL_SOC,
   career: createInitialCareerState(),
   operations: createInitialOperationsState(),
   specializations: createInitialSpecializationsState(),
   endgame: createInitialEndgameState(),
   atmosphere: createInitialAtmosphereState(),
-  events: initialEvents,
-  audioSnapshot: initialAudioSnapshot,
+  events: INITIAL_EVENTS,
+  audioSnapshot: INITIAL_AUDIO_SNAPSHOT,
+  lastAudioCue: null,
   desktop: createInitialDesktopState(),
   simTimeAccumulator: 0,
-  settings: initialSettings,
+  settings: INITIAL_SETTINGS_LOADED,
   activePrompt: null,
   activeDialogue: null,
   transitionOverlayText: null,
@@ -693,7 +689,13 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     const npcs = createInitialNpcs();
     const soc = createInitialSocState();
     const events = createInitialEventDirectorState();
-    const curSettings = get().settings;
+    const settings = get().settings;
+    const banner: FeedbackBanner = {
+      id: bannerSeq++,
+      text: 'Night shift started at Asterion Technologies. Approach Workstation #01 and press E.',
+      tone: 'info',
+      expiresAtMs: Date.now() + 6000,
+    };
     set({
       phase: 'playing',
       playMode: 'office',
@@ -709,19 +711,21 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       endgame: createInitialEndgameState(),
       atmosphere: createInitialAtmosphereState(),
       events,
-      audioSnapshot: evaluateAudioDirector({
+      audioSnapshot: computeAudioSnapshot({
         phase: 'playing',
         playMode: 'office',
-        totalMinutes: clock.totalMinutes,
-        playerRoom: player.currentRoom,
+        clock,
+        player,
         weather,
         npcs,
         soc,
         events,
-        settings: curSettings.audio,
-        dialogueOpen: false,
-        hasWarningBanner: false,
+        settings,
+        activeDialogue: null,
+        feedbackBanner: banner,
+        previousMood: 'Calm',
       }),
+      lastAudioCue: null,
       desktop: createInitialDesktopState(cleanName),
       simTimeAccumulator: 0,
       activePrompt: findNearestInteraction(player.position, npcs, null),
@@ -729,41 +733,97 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       transitionOverlayText: null,
       activeModal: 'none',
       hasStartedOnce: true,
-      feedbackBanner: {
-        id: bannerSeq++,
-        text: 'Night shift started at Asterion Technologies. Approach Workstation #01 and press E.',
-        tone: 'info',
-        expiresAtMs: Date.now() + 6000,
-      },
+      feedbackBanner: banner,
     });
   },
 
   setPhase: (phase) => {
     if (phase === 'title') {
       advanceSessionEpoch();
-      set({
+      set((state) => ({
         phase: 'title',
         playMode: 'office',
         simTimeAccumulator: 0,
         activeDialogue: null,
         transitionOverlayText: null,
         activeModal: 'none',
-      });
+        audioSnapshot: computeAudioSnapshot({
+          phase: 'title',
+          playMode: 'office',
+          clock: state.clock,
+          player: state.player,
+          weather: state.weather,
+          npcs: state.npcs,
+          soc: state.soc,
+          events: state.events,
+          settings: state.settings,
+          activeDialogue: null,
+          feedbackBanner: state.feedbackBanner,
+          previousMood: state.audioSnapshot.mood,
+        }),
+      }));
       return;
     }
     set((state) => ({
       phase,
       activeModal: phase === 'playing' ? 'none' : state.activeModal,
+      audioSnapshot: computeAudioSnapshot({
+        phase,
+        playMode: state.playMode,
+        clock: state.clock,
+        player: state.player,
+        weather: state.weather,
+        npcs: state.npcs,
+        soc: state.soc,
+        events: state.events,
+        settings: state.settings,
+        activeDialogue: state.activeDialogue,
+        feedbackBanner: state.feedbackBanner,
+        previousMood: state.audioSnapshot.mood,
+      }),
     }));
   },
 
   setPlayMode: (playMode) => {
     if (playMode === 'soc') {
       cancelPendingAsyncTransitions();
-      set({ playMode, transitionOverlayText: null });
+      set((state) => ({
+        playMode,
+        transitionOverlayText: null,
+        audioSnapshot: computeAudioSnapshot({
+          phase: state.phase,
+          playMode,
+          clock: state.clock,
+          player: state.player,
+          weather: state.weather,
+          npcs: state.npcs,
+          soc: state.soc,
+          events: state.events,
+          settings: state.settings,
+          activeDialogue: state.activeDialogue,
+          feedbackBanner: state.feedbackBanner,
+          previousMood: state.audioSnapshot.mood,
+        }),
+      }));
       return;
     }
-    set({ playMode });
+    set((state) => ({
+      playMode,
+      audioSnapshot: computeAudioSnapshot({
+        phase: state.phase,
+        playMode,
+        clock: state.clock,
+        player: state.player,
+        weather: state.weather,
+        npcs: state.npcs,
+        soc: state.soc,
+        events: state.events,
+        settings: state.settings,
+        activeDialogue: state.activeDialogue,
+        feedbackBanner: state.feedbackBanner,
+        previousMood: state.audioSnapshot.mood,
+      }),
+    }));
   },
 
   setActiveModal: (activeModal) => set({ activeModal }),
@@ -777,35 +837,14 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     const choice = dlg.choices.find((c) => c.id === choiceId);
     if (!choice) return;
 
-    const ts = formatClockTime(state.clock.minuteOfDay);
-    let updatedNpcs = applyNpcTrustDelta(
-      state.npcs,
-      dlg.npcId,
-      choice.trustDelta,
-      choice.memoryNote,
-      ts,
-    );
-
-    updatedNpcs = updatedNpcs.map((n) => {
+    const updatedNpcs = state.npcs.map((n) => {
       if (n.id !== dlg.npcId) return n;
-      let nextOptIn = n.romanceOptIn ?? 'none';
-      let nextStage = n.romanceStage ?? 'none';
-      if (choice.romanceAction === 'opt_in') {
-        nextOptIn = 'open';
-        nextStage = 'interested';
-      } else if (choice.romanceAction === 'decline') {
-        nextOptIn = 'declined';
-        nextStage = 'none';
-      } else if (choice.romanceAction === 'date_progress') {
-        nextStage = nextStage === 'interested' ? 'dating' : 'interested';
-      }
+      const nextTrust = Math.max(0, Math.min(100, n.trust + choice.trustDelta));
       return {
         ...n,
+        trust: nextTrust,
+        relationshipTier: inferRelationshipTier(nextTrust),
         lastRemark: choice.replyText,
-        lastSocialCheckinMinute:
-          choiceId === 'checkin' ? state.clock.totalMinutes : n.lastSocialCheckinMinute,
-        romanceOptIn: nextOptIn,
-        romanceStage: nextStage,
         animState: 'talk' as const,
         facing: Math.atan2(
           state.player.position.x - n.position.x,
@@ -821,23 +860,20 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       choice.moodDelta,
     );
 
-    // Optional romance choices strictly grant zero career rank/reputation bonuses or penalties
-    let nextCareer = state.career;
-    if (!choice.romanceAction) {
-      const repDelta =
-        targetNpc?.department === 'IT Operations'
-          ? { itOperations: Math.max(0, Math.round(choice.trustDelta / 2)) }
-          : { socColleagues: Math.max(0, Math.round(choice.trustDelta / 2)) };
-      nextCareer = {
-        ...state.career,
-        dimensions: applyDimensionDelta(
-          state.career.dimensions,
-          { collaboration: 1 },
-          state.career.specialization,
-        ),
-        reputation: applyReputationDelta(state.career.reputation, repDelta),
-      };
-    }
+    const repDelta =
+      targetNpc?.department === 'IT Operations'
+        ? { itOperations: Math.max(1, Math.round(choice.trustDelta / 2)) }
+        : { socColleagues: Math.max(1, Math.round(choice.trustDelta / 2)) };
+
+    const nextCareer: CareerState = {
+      ...state.career,
+      dimensions: applyDimensionDelta(
+        state.career.dimensions,
+        { collaboration: 1 },
+        state.career.specialization,
+      ),
+      reputation: applyReputationDelta(state.career.reputation, repDelta),
+    };
 
     const nextAtmosphere = choiceId.startsWith('story:')
       ? completeNpcStoryBeat(state.atmosphere, choiceId.slice(6))
@@ -883,6 +919,7 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
   syncLiveTransforms: (playerUpdate) => {
     set((state) => {
       const nextRoom = getRoomForPosition(playerUpdate.position);
+      const roomChanged = nextRoom !== state.player.currentRoom;
       const nextPlayer: PlayerState = {
         ...state.player,
         position: playerUpdate.position,
@@ -894,42 +931,47 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
         nextPlayer.position,
         state.npcs,
         nextPlayer.seatedAtId,
+        nextPlayer.needs,
       );
-
-      let nextEvents = state.events;
-      let nextBanner = state.feedbackBanner;
-      if (nextRoom !== state.player.currentRoom && state.events.activeEvents.length > 0) {
-        const ctx = buildEventDirectorContext({
-          day: state.clock.day,
-          minuteOfDay: state.clock.minuteOfDay,
-          totalMinutes: state.clock.totalMinutes,
-          weatherCondition: state.weather.condition,
-          npcs: state.npcs,
-          operations: state.operations,
-          playerNeeds: nextPlayer.needs,
-          playerRoom: nextRoom,
-          soc: state.soc,
-          career: state.career,
-          paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
-          seed: state.seed,
-        });
-        const advEv = advanceEventChainForAction(state.events, `room:${nextRoom}`, ctx);
-        if (advEv.advancedEvents.length > 0) {
-          nextEvents = advEv.director;
-          nextBanner = {
-            id: bannerSeq++,
-            text: `Event clue updated: ${advEv.advancedEvents[0].title}`,
-            tone: 'info',
-            expiresAtMs: Date.now() + 4500,
-          };
-        }
+      if (!roomChanged) {
+        return {
+          player: nextPlayer,
+          activePrompt,
+        };
       }
-
+      const eventCtx = buildEventDirectorContext({
+        day: state.clock.day,
+        minuteOfDay: state.clock.minuteOfDay,
+        totalMinutes: state.clock.totalMinutes,
+        weatherCondition: state.weather.condition,
+        npcs: state.npcs,
+        operations: state.operations,
+        playerNeeds: nextPlayer.needs,
+        playerRoom: nextRoom,
+        soc: state.soc,
+        career: state.career,
+        paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+        seed: state.seed,
+      });
+      const chainRes = advanceEventChainForAction(state.events, `room:${nextRoom}`, eventCtx);
       return {
         player: nextPlayer,
         activePrompt,
-        events: nextEvents,
-        feedbackBanner: nextBanner,
+        events: chainRes.director,
+        audioSnapshot: computeAudioSnapshot({
+          phase: state.phase,
+          playMode: state.playMode,
+          clock: state.clock,
+          player: nextPlayer,
+          weather: state.weather,
+          npcs: state.npcs,
+          soc: state.soc,
+          events: chainRes.director,
+          settings: state.settings,
+          activeDialogue: state.activeDialogue,
+          feedbackBanner: state.feedbackBanner,
+          previousMood: state.audioSnapshot.mood,
+        }),
       };
     });
   },
@@ -974,8 +1016,9 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     let curOps = state.operations;
     let curEndgame = state.endgame;
     let curAtm = state.atmosphere;
-    let curEvents = state.events;
     let curDesktop = state.desktop;
+    let curEvents = state.events;
+    let curAudioCue = state.lastAudioCue;
 
     for (let step = 0; step < stepCount; step++) {
       const nextClock = advanceClock(curClock, 1);
@@ -1060,8 +1103,28 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
         ts,
       );
 
+      const eventCtx = buildEventDirectorContext({
+        day: nextClock.day,
+        minuteOfDay: nextClock.minuteOfDay,
+        totalMinutes: nextClock.totalMinutes,
+        weatherCondition: curWeather.condition,
+        npcs: npcStep.npcs,
+        operations: opsStep.ops,
+        playerNeeds: nextNeeds,
+        playerRoom: reset.player.currentRoom,
+        soc: endStep.soc,
+        career: opsStep.career,
+        paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+        seed: state.seed,
+      });
+      const evStep = stepEventDirector(curEvents, eventCtx);
+      curEvents = evStep.director;
+      if (evStep.newEventAudioCue && evStep.newEventAudioCue !== 'none') {
+        curAudioCue = { seq: audioCueSeq++, cue: evStep.newEventAudioCue };
+      }
+
       let nextCareer = opsStep.career;
-      let nextDesktop = stepDesktopSimulation(
+      const nextDesktop = stepDesktopSimulation(
         curDesktop,
         endStep.soc,
         nextCareer,
@@ -1084,29 +1147,17 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
           ...nextCareer,
           shiftEndReminderShownForShift: shiftIndex,
         };
-        nextDesktop = appendDesktopNotification(nextDesktop, {
-          title: '06:00 Shift Handover Ready',
-          body: `Shift #${shiftIndex} watch complete. Submit your handover note in SOC Center → Desk & Team.`,
-          appId: 'soc_center',
-          day: nextClock.day,
-          timestamp: ts,
-          read: false,
-          tone: 'warning',
-        });
       }
 
-      if (socStep.newlyGeneratedAlerts.length > 0) {
+      if (evStep.newEventBanner) {
+        nextBanner = {
+          id: bannerSeq++,
+          text: evStep.newEventBanner,
+          tone: evStep.newEventAudioCue === 'alarm' || evStep.newEventAudioCue === 'power_dip' ? 'warning' : 'info',
+          expiresAtMs: Date.now() + 6000,
+        };
+      } else if (socStep.newlyGeneratedAlerts.length > 0) {
         const firstNew = socStep.newlyGeneratedAlerts[0];
-        nextDesktop = appendDesktopNotification(nextDesktop, {
-          title: `${firstNew.severity} Alert ${firstNew.id}`,
-          body: `${firstNew.title} (${firstNew.assetId})`,
-          appId: 'soc_center',
-          day: nextClock.day,
-          timestamp: ts,
-          read: false,
-          tone: firstNew.severity === 'High' || firstNew.severity === 'Critical' ? 'warning' : 'info',
-          relatedAlertId: firstNew.id,
-        });
         if (firstNew.severity === 'High' || firstNew.severity === 'Critical') {
           nextBanner = {
             id: bannerSeq++,
@@ -1125,7 +1176,7 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       } else if (shouldFireShiftEndReminder) {
         nextBanner = {
           id: bannerSeq++,
-          text: `06:00 Shift #${shiftIndex} complete — submit your Handover in SOC Center → Desk & Team.`,
+          text: `06:00 Shift #${shiftIndex} complete — submit your Handover in Asterion Portal / SOC Center.`,
           tone: 'warning',
           expiresAtMs: Date.now() + 7000,
         };
@@ -1138,19 +1189,9 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
         };
       } else if (careerStep.newMessages.length > 0) {
         const msg = careerStep.newMessages[0];
-        nextDesktop = appendDesktopNotification(nextDesktop, {
-          title: `Mail from ${msg.senderName}`,
-          body: msg.subject,
-          appId: 'mail',
-          day: nextClock.day,
-          timestamp: ts,
-          read: false,
-          tone: 'info',
-          relatedAlertId: msg.relatedAlertId,
-        });
         nextBanner = {
           id: bannerSeq++,
-          text: `Internal Message from ${msg.senderName}: ${msg.subject}`,
+          text: `Asterion Mail from ${msg.senderName}: ${msg.subject}`,
           tone: 'info',
           expiresAtMs: Date.now() + 5500,
         };
@@ -1170,40 +1211,14 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
         };
       }
 
-      const nextPlayer = { ...reset.player, needs: nextNeeds };
-      const eventCtx = buildEventDirectorContext({
-        day: nextClock.day,
-        minuteOfDay: nextClock.minuteOfDay,
-        totalMinutes: nextClock.totalMinutes,
-        weatherCondition: curWeather.condition,
-        npcs: npcStep.npcs,
-        operations: opsStep.ops,
-        playerNeeds: nextPlayer.needs,
-        playerRoom: nextPlayer.currentRoom,
-        soc: endStep.soc,
-        career: nextCareer,
-        paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
-        seed: state.seed,
-      });
-      const eventStep = stepEventDirector(curEvents, eventCtx);
-      if (eventStep.newEventBanner) {
-        nextBanner = {
-          id: bannerSeq++,
-          text: eventStep.newEventBanner,
-          tone: 'info',
-          expiresAtMs: Date.now() + 6000,
-        };
-      }
-
       curClock = nextClock;
-      curPlayer = nextPlayer;
+      curPlayer = { ...reset.player, needs: nextNeeds };
       curNpcs = npcStep.npcs;
       curSoc = endStep.soc;
       curCareer = nextCareer;
       curOps = opsStep.ops;
       curEndgame = endStep.endgame;
       curAtm = atmStep.atmosphere;
-      curEvents = eventStep.director;
       curDesktop = nextDesktop;
     }
 
@@ -1211,20 +1226,20 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       curPlayer.position,
       curNpcs,
       curPlayer.seatedAtId,
+      curPlayer.needs,
     );
-
-    const nextAudioSnapshot = evaluateAudioDirector({
+    const nextAudioSnapshot = computeAudioSnapshot({
       phase: state.phase,
       playMode: state.playMode,
-      totalMinutes: curClock.totalMinutes,
-      playerRoom: curPlayer.currentRoom,
+      clock: curClock,
+      player: curPlayer,
       weather: curWeather,
       npcs: curNpcs,
       soc: curSoc,
       events: curEvents,
-      settings: state.settings.audio,
-      dialogueOpen: Boolean(state.activeDialogue),
-      hasWarningBanner: nextBanner?.tone === 'warning',
+      settings: state.settings,
+      activeDialogue: state.activeDialogue,
+      feedbackBanner: nextBanner,
       previousMood: state.audioSnapshot.mood,
     });
 
@@ -1240,6 +1255,7 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       atmosphere: curAtm,
       events: curEvents,
       audioSnapshot: nextAudioSnapshot,
+      lastAudioCue: curAudioCue,
       desktop: curDesktop,
       simTimeAccumulator: remainder,
       activePrompt,
@@ -1273,37 +1289,49 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       const openAlerts = state.soc.alerts.filter((a) => a.status !== 'Closed').length;
       const openIncidents = state.soc.incidents.filter((i) => i.status !== 'Closed').length;
       const storyBeat = getAvailableNpcStoryBeat(state.atmosphere, prompt.npcTarget);
-      let nextEvents = state.events;
-      if (state.events.activeEvents.length > 0) {
-        const ctx = buildEventDirectorContext({
-          day: state.clock.day,
-          minuteOfDay: state.clock.minuteOfDay,
-          totalMinutes: state.clock.totalMinutes,
-          weatherCondition: state.weather.condition,
-          npcs: state.npcs,
-          operations: state.operations,
-          playerNeeds: state.player.needs,
-          playerRoom: state.player.currentRoom,
-          soc: state.soc,
-          career: state.career,
-          paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
-          seed: state.seed,
-        });
-        nextEvents = advanceEventChainForAction(state.events, `talk:${prompt.npcTarget.id}`, ctx).director;
-      }
+      const eventCtx = buildEventDirectorContext({
+        day: state.clock.day,
+        minuteOfDay: state.clock.minuteOfDay,
+        totalMinutes: state.clock.totalMinutes,
+        weatherCondition: state.weather.condition,
+        npcs: state.npcs,
+        operations: state.operations,
+        playerNeeds: state.player.needs,
+        playerRoom: state.player.currentRoom,
+        soc: state.soc,
+        career: state.career,
+        paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+        seed: state.seed,
+      });
+      const chainRes = advanceEventChainForAction(
+        state.events,
+        `talk:${prompt.npcTarget.id}`,
+        eventCtx,
+      );
+      const dialogue = buildNpcDialogue(
+        prompt.npcTarget,
+        openAlerts,
+        openIncidents,
+        state.weather.condition,
+        storyBeat,
+      );
       set({
-        events: nextEvents,
-        activeDialogue: buildNpcDialogue(
-          prompt.npcTarget,
-          openAlerts,
-          openIncidents,
-          state.weather.condition,
-          storyBeat,
-          {
-            rankTitle: getRankDef(state.career.rankId).title,
-            currentTotalMinutes: state.clock.totalMinutes,
-          },
-        ),
+        events: chainRes.director,
+        activeDialogue: dialogue,
+        audioSnapshot: computeAudioSnapshot({
+          phase: state.phase,
+          playMode: state.playMode,
+          clock: state.clock,
+          player: state.player,
+          weather: state.weather,
+          npcs: state.npcs,
+          soc: state.soc,
+          events: chainRes.director,
+          settings: state.settings,
+          activeDialogue: dialogue,
+          feedbackBanner: state.feedbackBanner,
+          previousMood: state.audioSnapshot.mood,
+        }),
       });
       return { sound: 'dialogue' };
     }
@@ -1311,46 +1339,52 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     const obj = prompt.objectDef;
     if (!obj) return {};
 
-    const advanceChain = (
-      currentEvents: EventDirectorState,
-      actionToken: string,
-      slice?: Partial<CatchUpSlice>,
-    ) => {
-      if (currentEvents.activeEvents.length === 0) return currentEvents;
-      const ctx = buildEventDirectorContext({
-        day: slice?.clock?.day ?? state.clock.day,
-        minuteOfDay: slice?.clock?.minuteOfDay ?? state.clock.minuteOfDay,
-        totalMinutes: slice?.clock?.totalMinutes ?? state.clock.totalMinutes,
-        weatherCondition: slice?.weather?.condition ?? state.weather.condition,
-        npcs: slice?.npcs ?? state.npcs,
-        operations: slice?.operations ?? state.operations,
-        playerNeeds: slice?.player?.needs ?? state.player.needs,
-        playerRoom: slice?.player?.currentRoom ?? state.player.currentRoom,
-        soc: slice?.soc ?? state.soc,
-        career: slice?.career ?? state.career,
-        paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
-        seed: state.seed,
-      });
-      return advanceEventChainForAction(currentEvents, actionToken, ctx).director;
-    };
-
     switch (obj.type) {
       case 'workstation': {
         const usePos = obj.usePosition ?? state.player.position;
         const useFacing = obj.useFacing ?? Math.PI;
-        const nextEvents = advanceChain(state.events, 'soc_work');
+        const nextPlayer: PlayerState = {
+          ...state.player,
+          position: { ...usePos },
+          facing: useFacing,
+          animState: 'typing',
+          seatedAtId: obj.id,
+          currentRoom: getRoomForPosition(usePos),
+        };
+        const eventCtx = buildEventDirectorContext({
+          day: state.clock.day,
+          minuteOfDay: state.clock.minuteOfDay,
+          totalMinutes: state.clock.totalMinutes,
+          weatherCondition: state.weather.condition,
+          npcs: state.npcs,
+          operations: state.operations,
+          playerNeeds: nextPlayer.needs,
+          playerRoom: nextPlayer.currentRoom,
+          soc: state.soc,
+          career: state.career,
+          paranormalEventsEnabled: state.settings.audio.paranormalEventsEnabled,
+          seed: state.seed,
+        });
+        const chainRes = advanceEventChainForAction(state.events, 'soc_work', eventCtx);
         set({
           playMode: 'soc',
           activeDialogue: null,
-          events: nextEvents,
-          player: {
-            ...state.player,
-            position: { ...usePos },
-            facing: useFacing,
-            animState: 'typing',
-            seatedAtId: obj.id,
-            currentRoom: getRoomForPosition(usePos),
-          },
+          player: nextPlayer,
+          events: chainRes.director,
+          audioSnapshot: computeAudioSnapshot({
+            phase: state.phase,
+            playMode: 'soc',
+            clock: state.clock,
+            player: nextPlayer,
+            weather: state.weather,
+            npcs: state.npcs,
+            soc: state.soc,
+            events: chainRes.director,
+            settings: state.settings,
+            activeDialogue: null,
+            feedbackBanner: state.feedbackBanner,
+            previousMood: state.audioSnapshot.mood,
+          }),
           activePrompt: {
             id: 'stand_up',
             label: 'Stand Up from Workstation',
@@ -1361,22 +1395,38 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       }
 
       case 'coffee_machine': {
+        const drinkCheck = canDrinkBeverage(state.player.needs, 'coffee');
+        if (!drinkCheck.allowed) {
+          set({
+            feedbackBanner: {
+              id: bannerSeq++,
+              text: drinkCheck.reason ?? "You've had enough coffee for now.",
+              tone: 'warning',
+              expiresAtMs: Date.now() + 4000,
+            },
+          });
+          return {};
+        }
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applyCoffeeEffect(
           adv.player.needs,
           adv.player.caffeineCoffeesToday,
         );
-        const nextEvents = advanceChain(state.events, 'interact:coffee_machine', adv);
         const overCaffeinated =
           adv.player.needs.caffeine >= 70 || adv.player.caffeineCoffeesToday >= 4;
         set({
           ...adv,
-          events: nextEvents,
           player: {
             ...adv.player,
             needs: nextNeeds,
             caffeineCoffeesToday: adv.player.caffeineCoffeesToday + 1,
           },
+          activePrompt: findNearestInteraction(
+            adv.player.position,
+            adv.npcs,
+            adv.player.seatedAtId,
+            nextNeeds,
+          ),
           feedbackBanner: {
             id: bannerSeq++,
             text: overCaffeinated
@@ -1390,6 +1440,18 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       }
 
       case 'tea_station': {
+        const drinkCheck = canDrinkBeverage(state.player.needs, 'tea');
+        if (!drinkCheck.allowed) {
+          set({
+            feedbackBanner: {
+              id: bannerSeq++,
+              text: drinkCheck.reason ?? "You're already well hydrated.",
+              tone: 'warning',
+              expiresAtMs: Date.now() + 4000,
+            },
+          });
+          return {};
+        }
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applyTeaEffect(adv.player.needs);
         set({
@@ -1398,6 +1460,12 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
             ...adv.player,
             needs: nextNeeds,
           },
+          activePrompt: findNearestInteraction(
+            adv.player.position,
+            adv.npcs,
+            adv.player.seatedAtId,
+            nextNeeds,
+          ),
           feedbackBanner: {
             id: bannerSeq++,
             text: 'Steeped warm herbal tea (-Stress, +Hydration, +Focus). 4 minutes elapsed.',
@@ -1409,6 +1477,18 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       }
 
       case 'water_dispenser': {
+        const drinkCheck = canDrinkBeverage(state.player.needs, 'water');
+        if (!drinkCheck.allowed) {
+          set({
+            feedbackBanner: {
+              id: bannerSeq++,
+              text: drinkCheck.reason ?? "You're already well hydrated.",
+              tone: 'warning',
+              expiresAtMs: Date.now() + 4000,
+            },
+          });
+          return {};
+        }
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applyWaterEffect(adv.player.needs);
         set({
@@ -1417,6 +1497,12 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
             ...adv.player,
             needs: nextNeeds,
           },
+          activePrompt: findNearestInteraction(
+            adv.player.position,
+            adv.npcs,
+            adv.player.seatedAtId,
+            nextNeeds,
+          ),
           feedbackBanner: {
             id: bannerSeq++,
             text: 'Drank cold filtered water (Thirst relieved, +Focus).',
@@ -1471,6 +1557,12 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
               ...adv.player,
               needs: nextNeeds,
             },
+            activePrompt: findNearestInteraction(
+              adv.player.position,
+              adv.npcs,
+              adv.player.seatedAtId,
+              nextNeeds,
+            ),
             transitionOverlayText: null,
             feedbackBanner: {
               id: bannerSeq++,
@@ -1530,19 +1622,16 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
 
       case 'supervisor_desk':
       case 'entrance_desk': {
-        const nextEvents = advanceChain(state.events, `interact:${obj.type}`);
-        set({ activeModal: 'roster', events: nextEvents });
+        set({ activeModal: 'roster' });
         return { sound: obj.type === 'entrance_desk' ? 'door' : 'click' };
       }
 
       case 'meeting_table': {
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applySocialTalkEffect(adv.player.needs, -4, 4);
-        const nextEvents = advanceChain(state.events, 'interact:meeting_table', adv);
         const openCount = adv.soc.alerts.filter((a) => a.status !== 'Closed').length;
         set({
           ...adv,
-          events: nextEvents,
           player: { ...adv.player, needs: nextNeeds },
           feedbackBanner: {
             id: bannerSeq++,
@@ -1562,10 +1651,8 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
           adv.clock.day,
           formatClockTime(adv.clock.minuteOfDay),
         );
-        const nextEvents = advanceChain(state.events, 'interact:server_terminal', adv);
         set({
           ...adv,
-          events: nextEvents,
           atmosphere: clueRes.atmosphere,
           feedbackBanner: {
             id: bannerSeq++,
@@ -1587,12 +1674,10 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
           adv.clock.day,
           formatClockTime(adv.clock.minuteOfDay),
         );
-        const nextEvents = advanceChain(state.events, 'interact:executive_terminal', adv);
         const posture = adv.career.company.securityPosture;
         const confidence = adv.career.company.stakeholderConfidence;
         set({
           ...adv,
-          events: nextEvents,
           atmosphere: clueRes.atmosphere,
           feedbackBanner: {
             id: bannerSeq++,
@@ -1614,9 +1699,7 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
           state.clock.day,
           ts,
         );
-        const nextEvents = advanceChain(state.events, 'interact:archive_cabinet');
         set({
-          events: nextEvents,
           atmosphere: clueRes.atmosphere,
           activeModal: 'archive',
           feedbackBanner: clueRes.newlyDiscovered
@@ -1634,11 +1717,9 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       case 'window_view': {
         const adv = advanceTimeConsumingSystems(state, obj.timeCostMinutes);
         const nextNeeds = applySocialTalkEffect(adv.player.needs, -4, 4);
-        const nextEvents = advanceChain(state.events, 'interact:window_view', adv);
         const label = formatWeatherLabel(adv.weather.condition, adv.clock.minuteOfDay);
         set({
           ...adv,
-          events: nextEvents,
           player: { ...adv.player, needs: nextNeeds },
           feedbackBanner: {
             id: bannerSeq++,
@@ -2067,16 +2148,6 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
           state.clock.day,
           Math.max(1, state.career.currentShiftIndex || 1),
         );
-        nextDesktop = appendDesktopNotification(nextDesktop, {
-          title: `PIR Saved: ${incidentId}`,
-          body: `Saved to File Explorer (/Incident-Reports) — Score ${generated.evaluation.score}/100.`,
-          appId: 'files',
-          day: state.clock.day,
-          timestamp: ts,
-          read: false,
-          tone: 'positive',
-          relatedIncidentId: incidentId,
-        });
       }
 
       return {
@@ -2840,6 +2911,12 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     const npcs = createInitialNpcs();
     const soc = createInitialSocState();
     const events = createInitialEventDirectorState();
+    const banner: FeedbackBanner = {
+      id: bannerSeq++,
+      text: `New Game+ Cycle #${carry.endgame.ngPlusCycle} initialized — Veteran bonus active.`,
+      tone: 'positive',
+      expiresAtMs: Date.now() + 6000,
+    };
     set({
       phase: 'playing',
       playMode: 'office',
@@ -2855,19 +2932,21 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       endgame: carry.endgame,
       atmosphere: createInitialAtmosphereState(state.atmosphere.optionalMysteryEnabled),
       events,
-      audioSnapshot: evaluateAudioDirector({
+      audioSnapshot: computeAudioSnapshot({
         phase: 'playing',
         playMode: 'office',
-        totalMinutes: clock.totalMinutes,
-        playerRoom: player.currentRoom,
+        clock,
+        player,
         weather,
         npcs,
         soc,
         events,
-        settings: state.settings.audio,
-        dialogueOpen: false,
-        hasWarningBanner: false,
+        settings: state.settings,
+        activeDialogue: null,
+        feedbackBanner: banner,
+        previousMood: 'Calm',
       }),
+      lastAudioCue: null,
       desktop: createInitialDesktopState(cleanName),
       simTimeAccumulator: 0,
       activePrompt: findNearestInteraction(player.position, npcs, null),
@@ -2875,12 +2954,7 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       transitionOverlayText: null,
       activeModal: 'none',
       hasStartedOnce: true,
-      feedbackBanner: {
-        id: bannerSeq++,
-        text: `New Game+ Cycle #${carry.endgame.ngPlusCycle} initialized — Veteran bonus active.`,
-        tone: 'positive',
-        expiresAtMs: Date.now() + 6000,
-      },
+      feedbackBanner: banner,
     });
   },
 
@@ -2895,7 +2969,7 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
 
   resolveEventChoice: (instanceId, choiceId) => {
     const state = get();
-    const ctx = buildEventDirectorContext({
+    const eventCtx = buildEventDirectorContext({
       day: state.clock.day,
       minuteOfDay: state.clock.minuteOfDay,
       totalMinutes: state.clock.totalMinutes,
@@ -2913,41 +2987,45 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       state.events,
       instanceId,
       choiceId,
-      ctx,
+      eventCtx,
       state.career,
       state.npcs,
       state.operations,
       state.player.needs,
     );
     const nextPlayer = { ...state.player, needs: res.playerNeeds };
+    const nextBanner: FeedbackBanner | null = res.outcomeNote
+      ? {
+          id: bannerSeq++,
+          text: res.outcomeNote,
+          tone: 'positive',
+          expiresAtMs: Date.now() + 5000,
+        }
+      : state.feedbackBanner;
     set({
       events: res.director,
       career: res.career,
       npcs: res.npcs,
       operations: res.operations,
       player: nextPlayer,
-      audioSnapshot: evaluateAudioDirector({
+      audioSnapshot: computeAudioSnapshot({
         phase: state.phase,
         playMode: state.playMode,
-        totalMinutes: state.clock.totalMinutes,
-        playerRoom: nextPlayer.currentRoom,
+        clock: state.clock,
+        player: nextPlayer,
         weather: state.weather,
         npcs: res.npcs,
         soc: state.soc,
         events: res.director,
-        settings: state.settings.audio,
-        dialogueOpen: Boolean(state.activeDialogue),
-        hasWarningBanner: false,
+        settings: state.settings,
+        activeDialogue: state.activeDialogue,
+        feedbackBanner: nextBanner,
         previousMood: state.audioSnapshot.mood,
       }),
-      feedbackBanner: res.outcomeNote
-        ? {
-            id: bannerSeq++,
-            text: res.outcomeNote,
-            tone: 'positive',
-            expiresAtMs: Date.now() + 5000,
-          }
-        : state.feedbackBanner,
+      lastAudioCue: res.wasCrisisOrHorror
+        ? { seq: audioCueSeq++, cue: 'relief' }
+        : state.lastAudioCue,
+      feedbackBanner: nextBanner,
     });
   },
 
@@ -3167,523 +3245,42 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     }));
   },
 
-  openAwosApp: (appId, opts) => {
-    set((state) => {
-      const awos = state.desktop.awos;
-      const openWindowIds = awos.openWindowIds.includes(appId)
-        ? [...awos.openWindowIds.filter((id) => id !== appId), appId]
-        : [...awos.openWindowIds, appId];
-      const minimizedWindowIds = awos.minimizedWindowIds.filter((id) => id !== appId);
-      return {
-        desktop: {
-          ...state.desktop,
-          awos: {
-            ...awos,
-            openWindowIds,
-            minimizedWindowIds,
-            focusedWindowId: appId,
-            startMenuOpen: false,
-            notificationCenterOpen: false,
-            switcherOpen: false,
-            activeSocTab: opts?.socTab ?? awos.activeSocTab,
-            selectedAlertId: opts?.alertId ?? awos.selectedAlertId,
-            selectedIncidentId: opts?.incidentId ?? awos.selectedIncidentId,
-          },
-        },
-      };
-    });
+  markAllCommsRead: () => {
+    set((state) => ({
+      career: {
+        ...state.career,
+        messages: state.career.messages.map((m) => (m.read ? m : { ...m, read: true })),
+      },
+      desktop: {
+        ...state.desktop,
+        chatMessages: state.desktop.chatMessages.map((m) => (m.read ? m : { ...m, read: true })),
+      },
+    }));
   },
 
-  closeAwosApp: (appId) => {
+  updateServiceDeskTicketStatus: (ticketId, status, resolutionNote) => {
     set((state) => {
-      const awos = state.desktop.awos;
-      const openWindowIds = awos.openWindowIds.filter((id) => id !== appId);
-      const minimizedWindowIds = awos.minimizedWindowIds.filter((id) => id !== appId);
-      const remainingVisible = openWindowIds.filter((id) => !minimizedWindowIds.includes(id));
-      const focusedWindowId =
-        awos.focusedWindowId === appId
-          ? remainingVisible[remainingVisible.length - 1] ?? null
-          : awos.focusedWindowId;
-      return {
-        desktop: {
-          ...state.desktop,
-          awos: {
-            ...awos,
-            openWindowIds,
-            minimizedWindowIds,
-            focusedWindowId,
-          },
-        },
-      };
-    });
-  },
-
-  minimizeAwosApp: (appId) => {
-    set((state) => {
-      const awos = state.desktop.awos;
-      const minimizedWindowIds = awos.minimizedWindowIds.includes(appId)
-        ? awos.minimizedWindowIds
-        : [...awos.minimizedWindowIds, appId];
-      const remainingVisible = awos.openWindowIds.filter(
-        (id) => !minimizedWindowIds.includes(id),
+      const target = state.desktop.tickets.find((t) => t.id === ticketId);
+      if (!target) return {};
+      const nextTickets = state.desktop.tickets.map((t) =>
+        t.id === ticketId
+          ? {
+              ...t,
+              status,
+              resolutionNote: resolutionNote ?? t.resolutionNote,
+            }
+          : t,
       );
       return {
         desktop: {
           ...state.desktop,
-          awos: {
-            ...awos,
-            minimizedWindowIds,
-            focusedWindowId:
-              awos.focusedWindowId === appId
-                ? remainingVisible[remainingVisible.length - 1] ?? null
-                : awos.focusedWindowId,
-          },
-        },
-      };
-    });
-  },
-
-  focusAwosApp: (appId) => {
-    set((state) => {
-      const awos = state.desktop.awos;
-      if (!awos.openWindowIds.includes(appId)) {
-        return state;
-      }
-      const openWindowIds = [...awos.openWindowIds.filter((id) => id !== appId), appId];
-      const minimizedWindowIds = awos.minimizedWindowIds.filter((id) => id !== appId);
-      return {
-        desktop: {
-          ...state.desktop,
-          awos: {
-            ...awos,
-            openWindowIds,
-            minimizedWindowIds,
-            focusedWindowId: appId,
-            startMenuOpen: false,
-            notificationCenterOpen: false,
-            switcherOpen: false,
-          },
-        },
-      };
-    });
-  },
-
-  toggleMaximizeAwosApp: (appId) => {
-    set((state) => {
-      const awos = state.desktop.awos;
-      const existing = awos.windowBounds[appId] ?? {
-        x: 48,
-        y: 36,
-        width: 860,
-        height: 540,
-        maximized: false,
-      };
-      return {
-        desktop: {
-          ...state.desktop,
-          awos: {
-            ...awos,
-            focusedWindowId: appId,
-            openWindowIds: [...awos.openWindowIds.filter((id) => id !== appId), appId],
-            windowBounds: {
-              ...awos.windowBounds,
-              [appId]: {
-                ...existing,
-                maximized: !existing.maximized,
-              },
-            },
-          },
-        },
-      };
-    });
-  },
-
-  updateAwosWindowBounds: (appId, bounds) => {
-    set((state) => ({
-      desktop: {
-        ...state.desktop,
-        awos: {
-          ...state.desktop.awos,
-          windowBounds: {
-            ...state.desktop.awos.windowBounds,
-            [appId]: bounds,
-          },
-        },
-      },
-    }));
-  },
-
-  cycleAwosWindowFocus: () => {
-    set((state) => {
-      const awos = state.desktop.awos;
-      if (awos.openWindowIds.length === 0) return state;
-      const curIdx = awos.focusedWindowId
-        ? awos.openWindowIds.indexOf(awos.focusedWindowId)
-        : -1;
-      const nextIdx = curIdx <= 0 ? awos.openWindowIds.length - 1 : curIdx - 1;
-      const nextId = awos.openWindowIds[nextIdx];
-      const openWindowIds = [...awos.openWindowIds.filter((id) => id !== nextId), nextId];
-      const minimizedWindowIds = awos.minimizedWindowIds.filter((id) => id !== nextId);
-      return {
-        desktop: {
-          ...state.desktop,
-          awos: {
-            ...awos,
-            openWindowIds,
-            minimizedWindowIds,
-            focusedWindowId: nextId,
-            startMenuOpen: false,
-            notificationCenterOpen: false,
-          },
-        },
-      };
-    });
-  },
-
-  sendDesktopChatMessage: (channelId, body, relatedAlertId) => {
-    const clean = body.trim();
-    if (!clean) return;
-    set((state) => {
-      const ts = formatClockTime(state.clock.minuteOfDay);
-      const dmNpcId =
-        channelId === 'dm_marcus'
-          ? 'npc_marcus'
-          : channelId === 'dm_elena'
-            ? 'npc_elena'
-            : channelId === 'dm_devon'
-              ? 'npc_devon'
-              : channelId === 'dm_priya'
-                ? 'npc_priya'
-                : 'npc_marcus';
-
-      let nextDesktop = appendChatMessage(state.desktop, {
-        npcId: dmNpcId,
-        channelId,
-        senderName: state.player.name,
-        senderKind: 'player',
-        day: state.clock.day,
-        simMinute: state.clock.totalMinutes,
-        timestamp: ts,
-        body: clean,
-        read: true,
-        relatedAlertId,
-      });
-
-      // Contextual grounded reply from on-duty teammate when appropriate
-      const targetNpc = state.npcs.find((n) => n.id === dmNpcId);
-      let nextNpcs = state.npcs;
-      if (targetNpc && (targetNpc.onDuty || channelId.startsWith('chan_'))) {
-        const responder =
-          channelId === 'chan_itops'
-            ? state.npcs.find((n) => n.id === 'npc_devon') ?? targetNpc
-            : targetNpc;
-        const lower = clean.toLowerCase();
-        let reply =
-          responder.onDuty
-            ? `Copy that, ${state.player.name}. Keeping an eye on the overnight queue alongside you.`
-            : `${responder.name} is currently off-shift and will see your note at next handover.`;
-        if (lower.includes('chg-219') || lower.includes('vpn') || lower.includes('failover')) {
-          reply =
-            'Confirmed: #CHG-219 is Devon’s authorized ASN failover test on AST-VPN-GW02 until 01:30. Verify IP/user before taking any action.';
-        } else if (lower.includes('it-8841') || lower.includes('cert') || lower.includes('finance')) {
-          reply =
-            '#IT-8841 is signed off by IT Operations for Finance ERP TLS renewal; watch for unsigned processes or non-IT users though.';
-        } else if (lower.includes('help') || lower.includes('phish') || lower.includes('evidence')) {
-          reply =
-            'Pin the correlated Email, Process, or Authentication events in Case Workspace first — once pinned, Senior Sign-Off goes right through.';
-        } else if (lower.includes('coffee') || lower.includes('tea') || lower.includes('break')) {
-          reply =
-            'Take 5 minutes in the Pantry whenever focus dips. Chamomile tea works wonders after 02:00.';
-        }
-
-        if (responder.onDuty) {
-          nextDesktop = appendChatMessage(nextDesktop, {
-            npcId: responder.id,
-            channelId,
-            senderName: responder.name,
-            senderKind: 'npc',
-            day: state.clock.day,
-            simMinute: state.clock.totalMinutes,
-            timestamp: ts,
-            body: reply,
-            read: true,
-            relatedAlertId,
-          });
-          nextNpcs = applyNpcTrustDelta(state.npcs, responder.id, 1);
-        }
-      }
-
-      // Mark channel messages read
-      nextDesktop = {
-        ...nextDesktop,
-        chatMessages: nextDesktop.chatMessages.map((m) =>
-          inferChatChannelForMessage(m) === channelId ? { ...m, read: true } : m,
-        ),
-      };
-
-      return {
-        desktop: nextDesktop,
-        npcs: nextNpcs,
-      };
-    });
-  },
-
-  sendDesktopEmail: (to, subject, body, draftId, relatedAlertId) => {
-    const cleanTo = to.trim();
-    const cleanSubj = subject.trim();
-    const cleanBody = body.trim();
-    if (!cleanTo || !cleanSubj || !cleanBody) return;
-    set((state) => {
-      const ts = formatClockTime(state.clock.minuteOfDay);
-      const seq = state.desktop.nextSentMailSeq ?? 1;
-      const sentRecord = {
-        id: `SENT-${seq}`,
-        day: state.clock.day,
-        timestamp: ts,
-        to: cleanTo,
-        subject: cleanSubj,
-        body: cleanBody,
-        category: 'Outbound',
-        relatedAlertId,
-      };
-      const nextDesktop = pruneDesktopState({
-        ...state.desktop,
-        sentEmails: [sentRecord, ...(state.desktop.sentEmails ?? [])],
-        mailDrafts: draftId
-          ? (state.desktop.mailDrafts ?? []).filter((d) => d.id !== draftId)
-          : state.desktop.mailDrafts,
-        nextSentMailSeq: seq + 1,
-      });
-      const nextCareer = appendConsequence(state.career, {
-        day: state.clock.day,
-        timestamp: ts,
-        category: 'Communication',
-        summary: `Sent corporate email to ${cleanTo}: ${cleanSubj}`,
-        impactNote: 'Logged outbound stakeholder/team correspondence in Asterion Mail.',
-      });
-      return {
-        desktop: nextDesktop,
-        career: {
-          ...nextCareer,
-          dimensions: applyDimensionDelta(
-            nextCareer.dimensions,
-            { collaboration: 1 },
-            nextCareer.specialization,
-          ),
+          tickets: nextTickets,
         },
         feedbackBanner: {
           id: bannerSeq++,
-          text: `Email sent to ${cleanTo}.`,
-          tone: 'positive',
+          text: `Service Desk ticket ${ticketId} updated to ${status}.`,
+          tone: status === 'Verified' || status === 'Resolved' ? 'positive' : 'info',
           expiresAtMs: Date.now() + 3500,
-        },
-      };
-    });
-  },
-
-  saveDesktopMailDraft: (to, subject, body, draftId) => {
-    set((state) => {
-      const ts = formatClockTime(state.clock.minuteOfDay);
-      const existing = state.desktop.mailDrafts ?? [];
-      const id = draftId || `DRAFT-${Date.now()}`;
-      const record = { id, to, subject, body, updatedAt: ts };
-      const nextDrafts = existing.some((d) => d.id === id)
-        ? existing.map((d) => (d.id === id ? record : d))
-        : [record, ...existing];
-      return {
-        desktop: pruneDesktopState({
-          ...state.desktop,
-          mailDrafts: nextDrafts,
-        }),
-        feedbackBanner: {
-          id: bannerSeq++,
-          text: 'Draft saved in Asterion Mail.',
-          tone: 'info',
-          expiresAtMs: Date.now() + 3000,
-        },
-      };
-    });
-  },
-
-  deleteDesktopMailDraft: (draftId) => {
-    set((state) => ({
-      desktop: {
-        ...state.desktop,
-        mailDrafts: (state.desktop.mailDrafts ?? []).filter((d) => d.id !== draftId),
-      },
-    }));
-  },
-
-  toggleArchiveMail: (messageId) => {
-    set((state) => {
-      const cur = state.desktop.archivedMailIds ?? [];
-      const next = cur.includes(messageId)
-        ? cur.filter((id) => id !== messageId)
-        : [messageId, ...cur];
-      return {
-        desktop: pruneDesktopState({
-          ...state.desktop,
-          archivedMailIds: next,
-        }),
-      };
-    });
-  },
-
-  addServiceDeskComment: (ticketId, body) => {
-    const clean = body.trim();
-    if (!clean) return;
-    set((state) => {
-      const ts = formatClockTime(state.clock.minuteOfDay);
-      return {
-        desktop: {
-          ...state.desktop,
-          tickets: state.desktop.tickets.map((t) =>
-            t.id === ticketId
-              ? {
-                  ...t,
-                  comments: [
-                    ...(t.comments ?? []),
-                    {
-                      id: `TC-${Date.now()}-${(t.comments?.length ?? 0) + 1}`,
-                      author: state.player.name,
-                      timestamp: ts,
-                      body: clean,
-                    },
-                  ],
-                }
-              : t,
-          ),
-        },
-      };
-    });
-  },
-
-  updateServiceDeskTicketStatus: (ticketId, status, note) => {
-    set((state) => {
-      const ts = formatClockTime(state.clock.minuteOfDay);
-      const nextDesktop = {
-        ...state.desktop,
-        tickets: state.desktop.tickets.map((t) =>
-          t.id === ticketId
-            ? {
-                ...t,
-                status,
-                resolutionNote: note?.trim() ? note.trim() : t.resolutionNote,
-                comments: note?.trim()
-                  ? [
-                      ...(t.comments ?? []),
-                      {
-                        id: `TC-${Date.now()}-${(t.comments?.length ?? 0) + 1}`,
-                        author: state.player.name,
-                        timestamp: ts,
-                        body: `Status changed to ${status}: ${note.trim()}`,
-                      },
-                    ]
-                  : t.comments,
-              }
-            : t,
-        ),
-      };
-      return {
-        desktop: nextDesktop,
-        feedbackBanner: {
-          id: bannerSeq++,
-          text: `Ticket #${ticketId} updated to ${status}.`,
-          tone: 'positive',
-          expiresAtMs: Date.now() + 3500,
-        },
-      };
-    });
-  },
-
-  createArchiveNoteFile: (title, content) => {
-    const cleanTitle = title.trim();
-    const cleanContent = content.trim();
-    if (!cleanTitle || !cleanContent) return;
-    set((state) => {
-      const ts = formatClockTime(state.clock.minuteOfDay);
-      const slug = cleanTitle
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '')
-        .slice(0, 32);
-      const fileRecord = {
-        id: `FILE-${state.desktop.nextFileSeq}`,
-        folder: '/Archive-Notes' as const,
-        filename: `${slug || 'desk-note'}-${state.clock.day}.md`,
-        title: cleanTitle,
-        createdDay: state.clock.day,
-        createdTimestamp: ts,
-        shiftIndex: Math.max(1, state.career.currentShiftIndex || 1),
-        author: state.player.name,
-        content: cleanContent,
-      };
-      return {
-        desktop: pruneDesktopState({
-          ...state.desktop,
-          files: [fileRecord, ...state.desktop.files],
-          nextFileSeq: state.desktop.nextFileSeq + 1,
-        }),
-        feedbackBanner: {
-          id: bannerSeq++,
-          text: `Saved note "${cleanTitle}" to /Archive-Notes.`,
-          tone: 'positive',
-          expiresAtMs: Date.now() + 3500,
-        },
-      };
-    });
-  },
-
-  toggleCalendarEntryComplete: (entryId) => {
-    set((state) => ({
-      career: {
-        ...state.career,
-        calendar: state.career.calendar.map((c) =>
-          c.id === entryId ? { ...c, completed: !c.completed } : c,
-        ),
-      },
-    }));
-  },
-
-  markPortalAnnouncementRead: (annId) => {
-    set((state) => ({
-      desktop: {
-        ...state.desktop,
-        portalAnnouncements: (state.desktop.portalAnnouncements ?? []).map((a) =>
-          a.id === annId ? { ...a, read: true } : a,
-        ),
-      },
-    }));
-  },
-
-  dismissDesktopNotification: (notifId) => {
-    set((state) => ({
-      desktop: {
-        ...state.desktop,
-        notifications: (state.desktop.notifications ?? []).map((n) =>
-          n.id === notifId ? { ...n, read: true } : n,
-        ),
-      },
-    }));
-  },
-
-  markAllDesktopNotificationsRead: () => {
-    set((state) => ({
-      desktop: {
-        ...state.desktop,
-        notifications: (state.desktop.notifications ?? []).map((n) => ({ ...n, read: true })),
-      },
-    }));
-  },
-
-  dismissOnboardingForShift: (shiftIndex) => {
-    set((state) => {
-      const existing = state.desktop.dismissedOnboardingShifts ?? [];
-      if (existing.includes(shiftIndex)) return state;
-      return {
-        desktop: {
-          ...state.desktop,
-          dismissedOnboardingShifts: [...existing, shiftIndex],
         },
       };
     });
@@ -3693,7 +3290,23 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     set((state) => {
       const next = updater(state.settings);
       persistSettings(next);
-      return { settings: next };
+      return {
+        settings: next,
+        audioSnapshot: computeAudioSnapshot({
+          phase: state.phase,
+          playMode: state.playMode,
+          clock: state.clock,
+          player: state.player,
+          weather: state.weather,
+          npcs: state.npcs,
+          soc: state.soc,
+          events: state.events,
+          settings: next,
+          activeDialogue: state.activeDialogue,
+          feedbackBanner: state.feedbackBanner,
+          previousMood: state.audioSnapshot.mood,
+        }),
+      };
     });
   },
 
@@ -3724,8 +3337,9 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       specializations: state.specializations,
       endgame: state.endgame,
       atmosphere: state.atmosphere,
-      desktop: state.desktop,
       events: state.events,
+      audioMood: state.audioSnapshot.mood,
+      desktop: state.desktop,
       settings: state.settings,
     };
   },
@@ -3750,22 +3364,27 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     const atmosphere = normalizeAtmosphereState(save.atmosphere);
     const desktop = normalizeDesktopState(save.desktop, soc, career, save.player.name);
     const events = normalizeEventDirectorState(save.events);
-    const playMode = save.player.seatedAtId ? 'soc' : 'office';
-    const player: PlayerState = {
+    const nextClock = { ...save.clock, paused: false };
+    const nextPlayMode: PlayMode = save.player.seatedAtId ? 'soc' : 'office';
+    const nextPlayer: PlayerState = {
       ...save.player,
       roleTitle: getRankDef(career.rankId).title,
       position: { ...save.player.position },
       needs: { ...save.player.needs },
     };
-    const weather = { ...save.weather };
-    const clock = { ...save.clock, paused: false };
+    const nextBanner: FeedbackBanner = {
+      id: bannerSeq++,
+      text: `Loaded "${save.label}" (Shift #${career.currentShiftIndex} · ${formatCalendarDate(save.clock.day)}).`,
+      tone: 'positive',
+      expiresAtMs: Date.now() + 4500,
+    };
     set({
       phase: 'playing',
-      playMode,
+      playMode: nextPlayMode,
       seed: save.seed,
-      clock,
-      weather,
-      player,
+      clock: nextClock,
+      weather: { ...save.weather },
+      player: nextPlayer,
       npcs,
       soc,
       career,
@@ -3774,19 +3393,21 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
       endgame,
       atmosphere,
       events,
-      audioSnapshot: evaluateAudioDirector({
+      audioSnapshot: computeAudioSnapshot({
         phase: 'playing',
-        playMode,
-        totalMinutes: clock.totalMinutes,
-        playerRoom: player.currentRoom,
-        weather,
+        playMode: nextPlayMode,
+        clock: nextClock,
+        player: nextPlayer,
+        weather: { ...save.weather },
         npcs,
         soc,
         events,
-        settings: normalizedSettings.audio,
-        dialogueOpen: false,
-        hasWarningBanner: false,
+        settings: normalizedSettings,
+        activeDialogue: null,
+        feedbackBanner: nextBanner,
+        previousMood: save.audioMood ?? 'Calm',
       }),
+      lastAudioCue: null,
       desktop,
       simTimeAccumulator: 0,
       settings: normalizedSettings,
@@ -3794,17 +3415,13 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
         save.player.position,
         npcs,
         save.player.seatedAtId,
+        save.player.needs,
       ),
       activeDialogue: null,
       transitionOverlayText: null,
       activeModal: 'none',
       hasStartedOnce: true,
-      feedbackBanner: {
-        id: bannerSeq++,
-        text: `Loaded "${save.label}" (Shift #${career.currentShiftIndex} · ${formatCalendarDate(save.clock.day)}).`,
-        tone: 'positive',
-        expiresAtMs: Date.now() + 4500,
-      },
+      feedbackBanner: nextBanner,
     });
   },
 
@@ -3821,5 +3438,4 @@ export const useNightwatchStore = create<NightwatchStore>((set, get) => {
     get().applyLoadedSave(loaded);
     return true;
   },
-  };
-});
+}));

@@ -33,7 +33,7 @@ export function PauseModal({ audioEngine }: ModalProps) {
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#04060a]/80 p-4">
-      <div className="w-full max-w-sm rounded border border-slate-700 bg-[#0b1018] p-6 shadow-2xl">
+      <div className="awos-window-enter w-full max-w-sm rounded border border-slate-700/80 bg-[#0b121e] p-6 shadow-2xl">
         <h2 className="font-display text-2xl font-bold tracking-wide text-slate-100">
           Shift Paused
         </h2>
@@ -48,7 +48,7 @@ export function PauseModal({ audioEngine }: ModalProps) {
               audioEngine.play('click');
               setPhase('playing');
             }}
-            className="w-full rounded bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+            className="w-full rounded bg-teal-500 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-teal-400 cursor-pointer"
           >
             Resume Shift
           </button>

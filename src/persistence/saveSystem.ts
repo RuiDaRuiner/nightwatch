@@ -49,13 +49,13 @@ export const DEFAULT_SETTINGS: GameSettings = {
   audio: {
     muted: false,
     masterVolume: 0.65,
-    musicVolume: 0.55,
     ambienceVolume: 0.5,
+    musicVolume: 0.48,
     sfxVolume: 0.75,
     adaptiveAudioEnabled: true,
     environmentalAudioEnabled: true,
     paranormalEventsEnabled: true,
-    horrorIntensity: 0.5,
+    horrorIntensity: 0.45,
   },
   needReminders: true,
   highContrastHud: false,
@@ -348,6 +348,10 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       career,
       candidate.player.name,
     );
+    const events = normalizeEventDirectorState(
+      candidate.schemaVersion >= 10 ? candidate.events : undefined,
+    );
+    const audioMood = candidate.schemaVersion >= 10 ? (candidate.audioMood ?? 'Calm') : 'Calm';
 
     return {
       schemaVersion: 10,
@@ -366,7 +370,8 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       endgame,
       atmosphere,
       desktop,
-      events: normalizeEventDirectorState(candidate.events),
+      events,
+      audioMood,
       settings: normalizeSettings(candidate.settings),
     };
   }

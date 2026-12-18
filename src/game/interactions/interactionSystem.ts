@@ -1,6 +1,7 @@
 import { INTERACTIVE_OBJECTS } from '../content/officeLayout';
+import { BeverageKind, canDrinkBeverage } from '../needs/needs';
 import { distanceSq2D } from '../navigation/collision';
-import { InteractiveObjectDef, NpcState, Vec2 } from '../types';
+import { InteractiveObjectDef, NpcState, PlayerNeeds, Vec2 } from '../types';
 
 export interface ActivePrompt {
   id: string;
@@ -11,10 +12,17 @@ export interface ActivePrompt {
   isNpcTalk?: boolean;
 }
 
+const BEVERAGE_BY_TYPE: Partial<Record<InteractiveObjectDef['type'], BeverageKind>> = {
+  water_dispenser: 'water',
+  tea_station: 'tea',
+  coffee_machine: 'coffee',
+};
+
 export function findNearestInteraction(
   playerPos: Vec2,
   npcOrNpcs: NpcState | NpcState[],
   seatedAtId: string | null,
+  playerNeeds?: PlayerNeeds,
 ): ActivePrompt | null {
   if (seatedAtId) {
     return {
@@ -61,10 +69,19 @@ export function findNearestInteraction(
 
   if (!bestObj) return null;
 
+  let sublabel = bestObj.displayName;
+  const bev = BEVERAGE_BY_TYPE[bestObj.type];
+  if (bev && playerNeeds) {
+    const check = canDrinkBeverage(playerNeeds, bev);
+    if (!check.allowed && check.shortLabel) {
+      sublabel = `${bestObj.displayName} · ${check.shortLabel}`;
+    }
+  }
+
   return {
     id: bestObj.id,
     label: bestObj.promptLabel,
-    sublabel: bestObj.displayName,
+    sublabel,
     objectDef: bestObj,
   };
 }

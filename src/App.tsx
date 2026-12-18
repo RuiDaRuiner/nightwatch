@@ -15,9 +15,9 @@ import {
 import { OfficeHud } from './ui/OfficeHud';
 import { TitleScreen } from './ui/TitleScreen';
 
-const SocWorkstationOverlay = lazy(() =>
-  import('./ui/SocWorkstationOverlay').then((m) => ({
-    default: m.SocWorkstationOverlay,
+const AsterionDesktopOverlay = lazy(() =>
+  import('./ui/AsterionDesktopOverlay').then((m) => ({
+    default: m.AsterionDesktopOverlay,
   })),
 );
 
@@ -95,12 +95,12 @@ export default function App() {
       {phase === 'playing' && playMode === 'soc' && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-20 flex items-center justify-center bg-[#060910]/85 text-xs font-mono-tabular text-amber-300">
-              Loading SOC Workstation...
+            <div className="fixed inset-0 z-20 flex items-center justify-center bg-[#070d16] text-xs font-mono-tabular text-teal-300">
+              Starting Asterion Workstation OS...
             </div>
           }
         >
-          <SocWorkstationOverlay audioEngine={audioEngine} />
+          <AsterionDesktopOverlay audioEngine={audioEngine} />
         </Suspense>
       )}
 

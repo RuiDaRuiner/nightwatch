@@ -50,13 +50,13 @@ export function TitleScreen({ audioEngine }: TitleScreenProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#060910]/92 via-[#060910]/62 to-transparent p-10 md:p-14">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#060b14]/94 via-[#070d18]/66 to-transparent p-10 md:p-14">
       <div className="max-w-lg my-auto">
         {/* Custom Inline SVG Title Lockup */}
         <div className="mb-6 flex items-center gap-4">
           <svg
             viewBox="0 0 48 48"
-            className="h-12 w-12 shrink-0 text-amber-400"
+            className="h-12 w-12 shrink-0 text-teal-400"
             aria-hidden="true"
           >
             <rect
@@ -64,22 +64,22 @@ export function TitleScreen({ audioEngine }: TitleScreenProps) {
               y="4"
               width="40"
               height="40"
-              rx="4"
-              fill="#0c121c"
+              rx="5"
+              fill="#0b1320"
               stroke="currentColor"
-              strokeWidth="2"
+              strokeWidth="1.75"
             />
             <path
               d="M13 33V15L24 27L35 15V33"
               fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
+              stroke="#e2e8f0"
+              strokeWidth="2.4"
               strokeLinecap="square"
             />
-            <rect x="20" y="34" width="8" height="3" fill="#34d399" />
+            <rect x="20" y="34" width="8" height="2.75" fill="currentColor" />
           </svg>
           <div>
-            <p className="text-xs font-medium tracking-[0.18em] text-slate-400 uppercase">
+            <p className="text-xs font-medium tracking-[0.2em] text-teal-300/90 uppercase">
               Asterion Technologies · Security Operations
             </p>
             <h1 className="font-display text-5xl md:text-6xl font-bold tracking-wider text-slate-100 leading-none">
@@ -106,7 +106,7 @@ export function TitleScreen({ audioEngine }: TitleScreenProps) {
             maxLength={28}
             value={playerName}
             onChange={(e) => setPlayerName(e.target.value)}
-            className="w-full rounded border border-slate-700 bg-[#0d131d] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+            className="w-full rounded border border-slate-700/90 bg-[#0b1320] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 transition-colors focus:border-teal-400 focus:outline-none"
             placeholder="Enter your name"
           />
         </div>
@@ -116,7 +116,7 @@ export function TitleScreen({ audioEngine }: TitleScreenProps) {
             type="button"
             data-start="true"
             onClick={handleStart}
-            className="rounded bg-amber-500 px-6 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
+            className="rounded bg-teal-500 px-6 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-teal-400 focus-visible:outline-2 focus-visible:outline-teal-300 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Begin Shift
           </button>

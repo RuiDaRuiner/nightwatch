@@ -14,7 +14,7 @@ export const ENTRANCE_SPOT: Vec2 = { x: -14.5, z: 2.2 };
 const COFFEE_SPOT: Vec2 = { x: 6.85, z: 1.05 };
 const WATER_SPOT: Vec2 = { x: 6.85, z: 2.75 };
 const SNACK_SPOT: Vec2 = { x: 6.85, z: 4.4 };
-const RESTROOM_SPOT: Vec2 = { x: 7.75, z: -4.2 };
+const RESTROOM_SPOT: Vec2 = { x: 12.45, z: 4.82 };
 const WINDOW_SPOT: Vec2 = { x: 4.8, z: -5.3 };
 const MEETING_SPOT: Vec2 = { x: -10.1, z: 2.1 };
 const SERVER_SPOT: Vec2 = { x: -12.4, z: -3.6 };
@@ -47,46 +47,15 @@ const VALID_RELATIONSHIP_TIERS = new Set<NonNullable<NpcState['relationshipTier'
   'close',
 ]);
 
-export const MAX_NPC_MEMORIES = 10;
-
-export function applyNpcTrustDelta(
-  npcs: NpcState[],
-  npcId: string,
-  delta: number,
-  memoryNote?: string,
-  timestamp?: string,
-): NpcState[] {
-  return npcs.map((n) => {
-    if (n.id !== npcId) return n;
-    const nextTrust = Math.max(0, Math.min(100, Math.round(n.trust + delta)));
-    const nextTier = inferRelationshipTier(nextTrust);
-    let memories = Array.isArray(n.interactionMemories) ? [...n.interactionMemories] : [];
-    if (memoryNote && memoryNote.trim().length > 0) {
-      const formatted = timestamp ? `[${timestamp}] ${memoryNote.trim()}` : memoryNote.trim();
-      if (!memories.includes(formatted)) {
-        memories = [formatted, ...memories].slice(0, MAX_NPC_MEMORIES);
-      }
-    }
-    return {
-      ...n,
-      trust: nextTrust,
-      relationshipTier: nextTier,
-      interactionMemories: memories,
-    };
-  });
-}
-
 export function normalizeNpcState(npc: NpcState): NpcState {
-  const tier = inferRelationshipTier(npc.trust);
+  const tier =
+    npc.relationshipTier && VALID_RELATIONSHIP_TIERS.has(npc.relationshipTier)
+      ? npc.relationshipTier
+      : inferRelationshipTier(npc.trust);
   return {
     ...npc,
     relationshipTier: tier,
     romanceOptIn: npc.romanceOptIn ?? 'none',
-    romanceStage: npc.romanceStage ?? 'none',
-    interactionMemories: Array.isArray(npc.interactionMemories)
-      ? npc.interactionMemories.slice(0, MAX_NPC_MEMORIES)
-      : [],
-    lastSocialCheckinMinute: npc.lastSocialCheckinMinute ?? -999,
   };
 }
 
@@ -694,48 +663,27 @@ export function buildNpcDialogue(
     trustDelta: number;
     moodDelta: number;
   },
-  options?: {
-    rankTitle?: string;
-    currentTotalMinutes?: number;
-  },
 ): ActiveDialogue {
-  const curMinutes = options?.currentTotalMinutes;
-  const recentCheckin =
-    curMinutes !== undefined &&
-    npc.lastSocialCheckinMinute !== undefined &&
-    curMinutes - npc.lastSocialCheckinMinute < 30;
-  const tier = inferRelationshipTier(npc.trust);
-
-  const greetingMemory =
-    npc.interactionMemories && npc.interactionMemories.length > 0
-      ? ` (${npc.interactionMemories[0]})`
-      : '';
-
   const choices: DialogueChoice[] = [
     {
       id: 'status',
       label: 'Ask about current shift & queue',
-      trustDelta: recentCheckin ? 1 : 2,
+      trustDelta: 2,
       stressDelta: -2,
       moodDelta: 3,
-      memoryNote: `Discussed overnight queue (${openAlertsCount} alerts, ${openIncidentsCount} incidents)`,
       replyText:
         openIncidentsCount > 0
           ? `We currently have ${openIncidentsCount} active incident${openIncidentsCount > 1 ? 's' : ''} and ${openAlertsCount} open alerts. Keep your pinned evidence tidy before handover.`
-          : `${openAlertsCount} open alerts in the queue right now${options?.rankTitle ? ` — steady pace for a ${options.rankTitle}` : ''}. Remember to check asset maintenance notes before escalating.`,
+          : `${openAlertsCount} open alerts in the queue right now. Remember to check asset maintenance notes before escalating.`,
     },
     {
       id: 'checkin',
-      label: recentCheckin
-        ? 'Say a quick hello in passing'
-        : 'Share a quick breather / check in',
-      trustDelta: recentCheckin ? 0 : 4,
-      stressDelta: recentCheckin ? -2 : -5,
-      moodDelta: recentCheckin ? 2 : 6,
-      memoryNote: recentCheckin ? undefined : `Checked in together during ${weather} weather`,
-      replyText: recentCheckin
-        ? 'Still hanging in there — let me know if anything noisy hits the queue.'
-        : weather === 'Heavy Rain' || weather === 'Thunderstorm'
+      label: 'Share a quick breather / check in',
+      trustDelta: 4,
+      stressDelta: -5,
+      moodDelta: 6,
+      replyText:
+        weather === 'Heavy Rain' || weather === 'Thunderstorm'
           ? 'Rough weather against the glass tonight. Glad to have reliable backup on the floor with you.'
           : weather === 'Harbor Fog'
             ? 'Thick harbor fog out north tonight. Quiet watch so far — appreciate the check-in.'
@@ -750,7 +698,6 @@ export function buildNpcDialogue(
       trustDelta: 3,
       stressDelta: -3,
       moodDelta: 4,
-      memoryNote: 'Confirmed #CHG-219 AST-VPN-GW02 maintenance window',
       replyText:
         'Ticket #CHG-219 covers the AST-VPN-GW02 failover ASN test until 01:30 UTC. Anything outside that ASN or finance endpoint scripts is still fair game.',
     });
@@ -761,20 +708,8 @@ export function buildNpcDialogue(
       trustDelta: 3,
       stressDelta: -4,
       moodDelta: 4,
-      memoryNote: 'Coordinated clean evening-to-night handover notes',
       replyText:
         'Document any Closed false positives clearly and keep Incidents updated — morning shift reads those executive summaries first thing.',
-    });
-  } else if (npc.id === 'npc_marcus' && tier !== 'acquaintance') {
-    choices.push({
-      id: 'marcus_tip',
-      label: 'Ask Marcus how he verifies false positives calmly',
-      trustDelta: 2,
-      stressDelta: -3,
-      moodDelta: 3,
-      memoryNote: 'Shared quiet triage tips with Marcus',
-      replyText:
-        'Always check user role, Service Desk tickets, and asset criticality before touching an isolation switch. Slow is smooth, smooth is fast.',
     });
   }
 
@@ -785,65 +720,18 @@ export function buildNpcDialogue(
       trustDelta: storyBeat.trustDelta,
       stressDelta: -4,
       moodDelta: storyBeat.moodDelta,
-      memoryNote: storyBeat.promptLabel,
       replyText: storyBeat.storyText,
-    });
-  }
-
-  // Strictly optional, explicit opt-in adult-peer romance choices (no career bonus or penalty)
-  if (npc.trust >= 70 && npc.romanceOptIn === 'none') {
-    choices.push({
-      id: 'romance_opt_in',
-      label: 'Ask if they want to grab off-shift coffee/breakfast sometime (Optional)',
-      trustDelta: 2,
-      stressDelta: -4,
-      moodDelta: 6,
-      romanceAction: 'opt_in',
-      memoryNote: 'Shared mutual interest in grabbing breakfast after shift',
-      replyText:
-        'I would genuinely like that — once we hand off cleanly at 06:00, let us catch up away from the alert monitors.',
-    });
-    choices.push({
-      id: 'romance_decline',
-      label: 'Keep things strictly as close night-shift friends',
-      trustDelta: 1,
-      stressDelta: -2,
-      moodDelta: 3,
-      romanceAction: 'decline',
-      memoryNote: 'Agreed warmly to keep things strictly friendly',
-      replyText:
-        'Always glad to have a good friend on the overnight desk. Zero awkwardness — let us keep holding the watch down.',
-    });
-  } else if (npc.romanceOptIn === 'open' && npc.trust >= 78) {
-    const nextStage = npc.romanceStage === 'interested' ? 'dating' : 'interested';
-    choices.push({
-      id: 'romance_moment',
-      label:
-        nextStage === 'dating'
-          ? 'Plan a quiet diner breakfast together after 06:00 handover'
-          : 'Share a quiet moment by the pantry before heading back',
-      trustDelta: 2,
-      stressDelta: -5,
-      moodDelta: 7,
-      romanceAction: 'date_progress',
-      memoryNote:
-        nextStage === 'dating'
-          ? 'Made post-shift breakfast plans together'
-          : 'Took a warm quiet break between queues',
-      replyText:
-        nextStage === 'dating'
-          ? 'Deal. Pancakes at the pier diner right after Priya relieves us — no shop talk until noon.'
-          : 'Honestly, having you on the same shift makes the quiet 03:00 hours feel a lot lighter.',
     });
   }
 
   return {
     npcId: npc.id,
     speaker: npc.name,
-    role: `${npc.role} · ${tier.charAt(0).toUpperCase() + tier.slice(1)}`,
+    role: npc.role,
     activitySummary: formatNpcActivityLabel(npc),
     trust: npc.trust,
-    text: `${npc.lastRemark}${greetingMemory}`,
+    relationshipTier: npc.relationshipTier ?? inferRelationshipTier(npc.trust),
+    text: npc.lastRemark,
     choices,
   };
 }

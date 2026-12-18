@@ -68,3 +68,57 @@ html.ui-high-contrast .text-slate-400 {
   color: #cbd5e1 !important;
 }
 
+/* Thin dark enterprise scrollbars for AWOS desktop apps */
+.awos-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #243449 #0b111b;
+}
+
+.awos-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.awos-scroll::-webkit-scrollbar-track {
+  background: #0b111b;
+}
+
+.awos-scroll::-webkit-scrollbar-thumb {
+  background-color: #243449;
+  border-radius: 4px;
+  border: 1px solid #0b111b;
+}
+
+.awos-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #334a66;
+}
+
+@keyframes awosWindowEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes awosPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.awos-window-enter {
+  animation: awosWindowEnter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.awos-panel-enter {
+  animation: awosPanelEnter 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}

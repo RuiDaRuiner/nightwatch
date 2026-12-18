@@ -179,12 +179,52 @@ export function applySocialTalkEffect(
   };
 }
 
+export const HYDRATION_FULL_THIRST_MAX = 10;
+export const BLADDER_FULL_DRINK_BLOCK = 85;
+export const CAFFEINE_MAX_BEFORE_BLOCK = 88;
+
+export type BeverageKind = 'water' | 'tea' | 'coffee';
+
+export interface DrinkEligibility {
+  allowed: boolean;
+  shortLabel?: string;
+  reason?: string;
+}
+
+export function canDrinkBeverage(
+  needs: PlayerNeeds,
+  beverage: BeverageKind,
+): DrinkEligibility {
+  if (needs.bladder >= BLADDER_FULL_DRINK_BLOCK) {
+    return {
+      allowed: false,
+      shortLabel: 'Use restroom first',
+      reason: 'Your bladder is full — use the restroom in the SE corner past Archive Lounge first.',
+    };
+  }
+  if ((beverage === 'water' || beverage === 'tea') && needs.thirst <= HYDRATION_FULL_THIRST_MAX) {
+    return {
+      allowed: false,
+      shortLabel: 'Already hydrated',
+      reason: "You're not thirsty right now — no need to drink more.",
+    };
+  }
+  if (beverage === 'coffee' && needs.caffeine >= CAFFEINE_MAX_BEFORE_BLOCK) {
+    return {
+      allowed: false,
+      shortLabel: 'Caffeine limit reached',
+      reason: "You've had enough caffeine for now — take a short break instead.",
+    };
+  }
+  return { allowed: true };
+}
+
 export function getNeedWarnings(needs: PlayerNeeds): string[] {
   const warnings: string[] = [];
   if (needs.energy <= 25) warnings.push('Fatigue is getting heavy');
   if (needs.thirst >= 75) warnings.push('Thirsty — grab water or tea in the pantry');
   if (needs.hunger >= 75) warnings.push('Hungry — pantry fridge has snacks');
-  if (needs.bladder >= 78) warnings.push('Restroom break needed');
+  if (needs.bladder >= 78) warnings.push('Restroom break needed — SE corner past Archive Lounge');
   if (needs.stress >= 75) warnings.push('High stress — try herbal tea or a lounge break');
   return warnings;
 }

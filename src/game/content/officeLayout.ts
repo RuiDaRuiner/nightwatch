@@ -59,11 +59,15 @@ export const OFFICE_COLLIDERS: readonly AABBCollider[] = [
   { id: 'desk_player', minX: -6.55, maxX: -4.65, minZ: -4.55, maxZ: -3.55, blocksMovement: true },
   { id: 'desk_marcus', minX: -2.75, maxX: -0.85, minZ: -4.55, maxZ: -3.55, blocksMovement: true },
   { id: 'desk_supervisor', minX: -6.55, maxX: -4.65, minZ: 0.65, maxZ: 1.65, blocksMovement: true },
+  { id: 'desk_aux', minX: -2.75, maxX: -0.85, minZ: 0.65, maxZ: 1.65, blocksMovement: true },
   { id: 'server_rack', minX: -8.75, maxX: -7.55, minZ: -6.65, maxZ: -5.25, blocksMovement: true },
+  { id: 'soc_rack_b', minX: -7.4, maxX: -6.2, minZ: -6.65, maxZ: -5.25, blocksMovement: true },
   { id: 'break_sofa', minX: -8.35, maxX: -6.2, minZ: 3.55, maxZ: 5.05, blocksMovement: true },
   { id: 'lounge_table', minX: -5.65, maxX: -4.65, minZ: 3.9, maxZ: 4.85, blocksMovement: true },
+  { id: 'soc_credenza', minX: -2.85, maxX: -0.85, minZ: 4.75, maxZ: 5.65, blocksMovement: true },
 
-  // Furniture inside Pantry
+  // Furniture inside North Corridor & Pantry
+  { id: 'corridor_bench', minX: 3.85, maxX: 5.75, minZ: -6.7, maxZ: -6.0, blocksMovement: true },
   { id: 'pantry_counter', minX: 7.65, maxX: 8.85, minZ: 0.15, maxZ: 5.15, blocksMovement: true },
   { id: 'pantry_table', minX: 3.65, maxX: 5.35, minZ: 2.05, maxZ: 3.45, blocksMovement: true },
 
@@ -79,10 +83,12 @@ export const OFFICE_COLLIDERS: readonly AABBCollider[] = [
   // Furniture inside Executive Suite (x: 9.0..15.5, z: -7.0..-0.5)
   { id: 'exec_desk', minX: 11.4, maxX: 13.5, minZ: -5.2, maxZ: -4.1, blocksMovement: true },
   { id: 'exec_bookcase', minX: 14.3, maxX: 15.25, minZ: -6.45, maxZ: -4.95, blocksMovement: true },
+  { id: 'exec_credenza', minX: 9.15, maxX: 10.0, minZ: -5.6, maxZ: -3.7, blocksMovement: true },
 
-  // Furniture inside Archive & Quiet Lounge (x: 9.0..15.5, z: -0.5..6.0)
+  // Furniture inside Archive & Quiet Lounge (x: 9.0..15.5, z: -0.5..6.0) + Far-SE Utility Restroom Core
   { id: 'archive_cabinet', minX: 14.3, maxX: 15.3, minZ: 1.0, maxZ: 3.1, blocksMovement: true },
   { id: 'archive_sofa', minX: 9.75, maxX: 11.35, minZ: 3.65, maxZ: 5.05, blocksMovement: true },
+  { id: 'restroom_enclosure', minX: 13.3, maxX: 15.5, minZ: 3.7, maxZ: 6.0, blocksMovement: true },
 ];
 
 export const CAMERA_ZONES: readonly CameraZone[] = [
@@ -98,8 +104,8 @@ export const CAMERA_ZONES: readonly CameraZone[] = [
     id: 'corridor',
     label: 'North Corridor',
     bounds: { minX: 1.0, maxX: 9.0, minZ: -7.5, maxZ: -1.5 },
-    cameraPosition: { x: 4.8, y: 6.6, z: 2.8 },
-    lookAt: { x: 5.2, y: 0.9, z: -4.4 },
+    cameraPosition: { x: 4.9, y: 7.1, z: 1.9 },
+    lookAt: { x: 5.0, y: 0.8, z: -4.2 },
     followFactor: 0.25,
   },
   {
@@ -114,8 +120,8 @@ export const CAMERA_ZONES: readonly CameraZone[] = [
     id: 'server_room',
     label: 'Server & Evidence Vault',
     bounds: { minX: -16.0, maxX: -9.0, minZ: -7.5, maxZ: -0.5 },
-    cameraPosition: { x: -11.2, y: 6.6, z: 0.45 },
-    lookAt: { x: -12.4, y: 0.9, z: -3.8 },
+    cameraPosition: { x: -11.5, y: 7.0, z: 1.2 },
+    lookAt: { x: -12.4, y: 0.8, z: -3.8 },
     followFactor: 0.24,
   },
   {
@@ -130,9 +136,9 @@ export const CAMERA_ZONES: readonly CameraZone[] = [
     id: 'executive_suite',
     label: 'Executive Security Suite',
     bounds: { minX: 9.0, maxX: 16.0, minZ: -7.5, maxZ: -0.5 },
-    cameraPosition: { x: 11.4, y: 6.8, z: 0.5 },
-    lookAt: { x: 12.2, y: 0.9, z: -3.8 },
-    followFactor: 0.25,
+    cameraPosition: { x: 11.9, y: 7.2, z: 1.3 },
+    lookAt: { x: 12.6, y: 0.8, z: -3.9 },
+    followFactor: 0.24,
   },
   {
     id: 'archive_lounge',
@@ -232,9 +238,9 @@ export const INTERACTIVE_OBJECTS: readonly InteractiveObjectDef[] = [
     type: 'restroom_door',
     displayName: 'Restroom',
     promptLabel: 'Use Restroom',
-    position: { x: 8.65, z: -4.2 },
-    range: 1.5,
-    usePosition: { x: 7.9, z: -4.2 },
+    position: { x: 13.15, z: 4.82 },
+    range: 2.2,
+    usePosition: { x: 12.5, z: 4.82 },
     useFacing: Math.PI / 2,
     timeCostMinutes: 4,
   },
@@ -361,13 +367,14 @@ export const OFFICE_NAV_WAYPOINTS: readonly Vec2[] = [
   { x: 2.1, z: 2.7 },    // 24: Doorway 2 East (Pantry side)
   { x: -0.1, z: 2.7 },   // 25: Doorway 2 West (SOC side)
 
-  // East Wing: Executive Suite & Archive Lounge
+  // East Wing: Executive Suite & Archive Lounge + Far-SE Restroom Hall
   { x: 7.8, z: -2.55 },  // 26: Doorway 7 West (Corridor side)
   { x: 10.1, z: -2.55 }, // 27: Doorway 7 East (Executive Suite)
   { x: 12.2, z: -3.2 },  // 28: Executive Suite center
   { x: 12.2, z: -1.5 },  // 29: Doorway 8 North (Executive Suite side)
   { x: 12.2, z: 0.5 },   // 30: Doorway 8 South (Archive Lounge side)
   { x: 13.4, z: 2.05 },  // 31: Archive Cabinet approach
+  { x: 12.45, z: 4.82 }, // 32: Far-SE Restroom alcove approach
 ];
 
 // Backward-compatible export alias for tests/modules

@@ -44,7 +44,7 @@ function NeedBar({
     ? 'bg-rose-500'
     : isWarn
       ? 'bg-amber-400'
-      : 'bg-emerald-400';
+      : 'bg-teal-400';
 
   return (
     <div className="flex items-center gap-2 text-xs">
@@ -106,9 +106,10 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
   if (eff.hvacMalfunctionUntilMin > clock.totalMinutes) activeFacilityAlerts.push('HVAC Fault');
   if (eff.networkInstabilityUntilMin > clock.totalMinutes) activeFacilityAlerts.push('Network Unstable');
 
+  const archetype = career.shiftArchetypeHistory?.[0];
   const panelSurface = settings.highContrastHud
     ? 'border-amber-300/80 bg-[#05080f]/98'
-    : 'border-slate-700/80 bg-[#0b1018]/92';
+    : 'border-slate-700/75 bg-[#0b121e]/92';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-5">
@@ -116,11 +117,12 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
       <div className="flex items-start justify-between gap-4">
         <div className={`pointer-events-auto rounded border px-3.5 py-2.5 shadow-lg ${panelSurface}`}>
           <div className="flex items-baseline gap-3">
-            <span className="font-mono-tabular text-2xl font-semibold tracking-tight text-amber-300">
+            <span className="font-mono-tabular text-2xl font-semibold tracking-tight text-slate-100">
               {formatClockTime(clock.minuteOfDay)}
             </span>
             <span className="text-xs font-medium text-slate-300">
               {formatCalendarDate(clock.day)} · Shift #{shiftIndex} ({shift})
+              {archetype ? ` · ${archetype}` : ''}
             </span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -183,10 +185,10 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
                   e.currentTarget.blur();
                   setSpeedMultiplier(spd);
                 }}
-                className={`rounded px-2 py-0.5 font-mono-tabular text-[11px] cursor-pointer ${
+                className={`rounded px-2 py-0.5 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
                   clock.speedMultiplier === spd && !clock.paused
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                    ? 'bg-teal-500/20 text-teal-200 border border-teal-400/50'
+                    : 'bg-slate-800/90 text-slate-400 hover:bg-slate-700/80 hover:text-slate-200'
                 }`}
               >
                 {spd}x
@@ -327,22 +329,24 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
         </div>
       </div>
 
-      {/* Middle Feedback / Interactive Dialogue / Privacy Transition */}
+      {/* Transient Feedback Banner anchored at bottom-center above prompt so HUD cards and center floor stay clear */}
+      {feedbackBanner && (
+        <div
+          role="status"
+          className={`awos-panel-enter fixed bottom-24 left-1/2 z-20 max-w-md -translate-x-1/2 rounded border px-4 py-2 text-center text-xs font-medium shadow-lg ${
+            feedbackBanner.tone === 'positive'
+              ? 'border-teal-400/45 bg-[#0a161b]/95 text-teal-100'
+              : feedbackBanner.tone === 'warning'
+                ? 'border-amber-400/50 bg-[#18130a]/95 text-amber-100'
+                : 'border-slate-600/80 bg-[#0b121e]/95 text-slate-200'
+          }`}
+        >
+          {feedbackBanner.text}
+        </div>
+      )}
+
+      {/* Middle Interactive Dialogue */}
       <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-2">
-        {feedbackBanner && (
-          <div
-            role="status"
-            className={`rounded border px-4 py-2 text-xs font-medium shadow-lg ${
-              feedbackBanner.tone === 'positive'
-                ? 'border-emerald-500/40 bg-[#0b1714]/95 text-emerald-200'
-                : feedbackBanner.tone === 'warning'
-                  ? 'border-amber-500/50 bg-[#1a140a]/95 text-amber-200'
-                  : 'border-slate-600 bg-[#0b1018]/95 text-slate-200'
-            }`}
-          >
-            {feedbackBanner.text}
-          </div>
-        )}
 
         {activeDialogue && (
           <div
@@ -350,10 +354,11 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
             className="pointer-events-auto w-full rounded border border-slate-600 bg-[#0b1018]/96 p-4 shadow-xl"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-amber-300">
+              <div className="text-xs font-semibold text-teal-300">
                 {activeDialogue.speaker}{' '}
                 <span className="text-slate-400 font-normal">
-                  · {activeDialogue.role} · Trust {activeDialogue.trust}
+                  · {activeDialogue.role}
+                  {activeDialogue.relationshipTier ? ` · ${activeDialogue.relationshipTier}` : ''} · Trust {activeDialogue.trust}
                 </span>
               </div>
               <button
@@ -378,9 +383,9 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
                       audioEngine.play('dialogue');
                       selectDialogueChoice(choice.id);
                     }}
-                    className="flex items-center gap-2.5 rounded border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-left text-xs text-slate-200 hover:border-amber-400/60 hover:bg-slate-800 cursor-pointer"
+                    className="flex items-center gap-2.5 rounded border border-slate-700/80 bg-[#0f1726]/95 px-3 py-1.5 text-left text-xs text-slate-200 transition-colors hover:border-teal-400/55 hover:bg-[#162235] cursor-pointer"
                   >
-                    <span className="font-mono-tabular text-[11px] font-semibold text-amber-300">
+                    <span className="font-mono-tabular text-[11px] font-semibold text-teal-300">
                       [{idx + 1}]
                     </span>
                     <span>{choice.label}</span>
@@ -424,9 +429,9 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
                 const res = triggerActiveInteraction();
                 if (res.sound) audioEngine.play(res.sound);
               }}
-              className="pointer-events-auto flex items-center gap-3 rounded border border-amber-400/60 bg-[#0e141f]/95 px-4 py-2.5 text-left shadow-lg transition-colors hover:border-amber-300 hover:bg-[#151e2e] cursor-pointer"
+              className="awos-panel-enter pointer-events-auto flex items-center gap-3 rounded border border-teal-400/55 bg-[#0b1320]/95 px-4 py-2.5 text-left shadow-lg transition-colors hover:border-teal-300 hover:bg-[#121f33] cursor-pointer"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded border border-amber-400/70 bg-amber-500/20 font-mono-tabular text-xs font-semibold text-amber-300">
+              <span className="flex h-6 w-6 items-center justify-center rounded border border-teal-400/60 bg-teal-500/18 font-mono-tabular text-xs font-semibold text-teal-200">
                 E
               </span>
               <div>
