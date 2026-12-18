@@ -30,17 +30,79 @@ function configureTexture(
   return tex;
 }
 
+/**
+ * Converts a grayscale height canvas into a seamless wrapping tangent-space normal canvas.
+ */
+function heightToNormalCanvas(src: HTMLCanvasElement, strength = 2.2): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const srcCtx = src.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+  const [outCanvas, outCtx] = createCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const out = outImg.data;
+
+  const sampleLuma = (x: number, y: number): number => {
+    const wx = (x + w) % w;
+    const wy = (y + h) % h;
+    return srcData[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sampleLuma(x - 1, y - 1);
+      const t = sampleLuma(x, y - 1);
+      const tr = sampleLuma(x + 1, y - 1);
+      const l = sampleLuma(x - 1, y);
+      const r = sampleLuma(x + 1, y);
+      const bl = sampleLuma(x - 1, y + 1);
+      const b = sampleLuma(x, y + 1);
+      const br = sampleLuma(x + 1, y + 1);
+
+      const dx = tr + 2 * r + br - (tl + 2 * l + bl);
+      const dy = bl + 2 * b + br - (tl + 2 * t + tr);
+
+      let nx = -dx * strength;
+      let ny = -dy * strength;
+      let nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const idx = (y * w + x) * 4;
+      out[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
 export interface OfficeTextureSet {
   carpetColor: THREE.CanvasTexture;
   carpetBump: THREE.CanvasTexture;
+  carpetNormal: THREE.CanvasTexture;
+  carpetRoughness: THREE.CanvasTexture;
   pantryTileColor: THREE.CanvasTexture;
+  pantryTileNormal: THREE.CanvasTexture;
+  pantryTileRoughness: THREE.CanvasTexture;
   vaultFloorColor: THREE.CanvasTexture;
   vaultFloorBump: THREE.CanvasTexture;
+  vaultFloorNormal: THREE.CanvasTexture;
   wallColor: THREE.CanvasTexture;
+  wallNormal: THREE.CanvasTexture;
   wallAccentColor: THREE.CanvasTexture;
+  wallAccentNormal: THREE.CanvasTexture;
   woodDeskColor: THREE.CanvasTexture;
   woodBump: THREE.CanvasTexture;
+  woodNormal: THREE.CanvasTexture;
+  woodRoughness: THREE.CanvasTexture;
   fabricBump: THREE.CanvasTexture;
+  fabricNormal: THREE.CanvasTexture;
+  metalRoughness: THREE.CanvasTexture;
   crtScreenTexture: THREE.CanvasTexture;
   crtSecondaryTexture: THREE.CanvasTexture;
   execScreenTexture: THREE.CanvasTexture;
@@ -50,6 +112,10 @@ export interface OfficeTextureSet {
   lobbySignTexture: THREE.CanvasTexture;
   serverRackFrontTexture: THREE.CanvasTexture;
   cautionStripeTexture: THREE.CanvasTexture;
+  teamPhotoWallTexture: THREE.CanvasTexture;
+  safetyPosterTexture: THREE.CanvasTexture;
+  execCharterTexture: THREE.CanvasTexture;
+  wallClockTexture: THREE.CanvasTexture;
   skylineNightTexture: THREE.CanvasTexture;
   contactShadowTexture: THREE.CanvasTexture;
   dispose: () => void;
@@ -58,221 +124,352 @@ export interface OfficeTextureSet {
 export function createProceduralOfficeTextures(
   renderer: THREE.WebGLRenderer,
 ): OfficeTextureSet {
-  // 1. Corporate dark slate carpet tile with alternating cross-hatch weave (256x256)
-  const [carpetC, cCtx] = createCanvas(256, 256);
-  cCtx.fillStyle = '#242b36';
-  cCtx.fillRect(0, 0, 256, 256);
-  for (let ty = 0; ty < 2; ty++) {
-    for (let tx = 0; tx < 2; tx++) {
+  // -------------------------------------------------------------------------
+  // 1. MULTI-TILE CORPORATE CARPET (Color + Height/Bump + Normal + Roughness)
+  // Breaks repetitive grid with 4x4 subtle tone shifts, loop weave & wear paths
+  // -------------------------------------------------------------------------
+  const [carpetC, cCtx] = createCanvas(512, 512);
+  const [carpetB, bCtx] = createCanvas(512, 512);
+  const [carpetR, crCtx] = createCanvas(512, 512);
+
+  cCtx.fillStyle = '#232a35';
+  cCtx.fillRect(0, 0, 512, 512);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, 512, 512);
+  crCtx.fillStyle = '#ececec';
+  crCtx.fillRect(0, 0, 512, 512);
+
+  const tileSize = 128;
+  for (let ty = 0; ty < 4; ty++) {
+    for (let tx = 0; tx < 4; tx++) {
       const horiz = (tx + ty) % 2 === 0;
-      const ox = tx * 128;
-      const oy = ty * 128;
-      cCtx.fillStyle = horiz ? '#262d38' : '#212731';
-      cCtx.fillRect(ox, oy, 128, 128);
-      for (let y = 0; y < 128; y += 4) {
-        for (let x = 0; x < 128; x += 4) {
-          const n = ((x * 37 + y * 17 + tx * 11) % 15) - 7;
+      const ox = tx * tileSize;
+      const oy = ty * tileSize;
+      const tileTone = ((tx * 7 + ty * 13) % 5) - 2;
+      const baseRgb = 35 + tileTone * 2;
+      cCtx.fillStyle = `rgb(${baseRgb}, ${baseRgb + 6}, ${baseRgb + 15})`;
+      cCtx.fillRect(ox, oy, tileSize, tileSize);
+
+      // Subtle traffic sheen variation on roughness map
+      const rBase = 232 + tileTone * 4;
+      crCtx.fillStyle = `rgb(${rBase},${rBase},${rBase})`;
+      crCtx.fillRect(ox, oy, tileSize, tileSize);
+
+      for (let y = 0; y < tileSize; y += 4) {
+        for (let x = 0; x < tileSize; x += 4) {
+          const n = ((x * 37 + y * 17 + tx * 19 + ty * 23) % 15) - 7;
           const stripe = horiz ? ((y / 4) % 2 === 0 ? 3 : -2) : ((x / 4) % 2 === 0 ? 3 : -2);
-          const base = 36 + Math.floor(n * 0.55) + stripe;
-          cCtx.fillStyle = `rgb(${base}, ${base + 6}, ${base + 14})`;
+          const tone = Math.max(24, Math.min(62, baseRgb + Math.floor(n * 0.65) + stripe));
+          cCtx.fillStyle = `rgb(${tone}, ${tone + 6}, ${tone + 15})`;
           cCtx.fillRect(ox + x, oy + y, 3, 3);
+
+          const hVal = Math.max(45, Math.min(220, 128 + stripe * 7 + n * 2));
+          bCtx.fillStyle = `rgb(${hVal},${hVal},${hVal})`;
+          bCtx.fillRect(ox + x, oy + y, 3, 3);
+
+          const rVal = Math.max(195, Math.min(252, rBase - stripe * 3 + n));
+          crCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+          crCtx.fillRect(ox + x, oy + y, 3, 3);
         }
       }
+
+      // Clean tile seams
+      cCtx.strokeStyle = 'rgba(10, 14, 21, 0.45)';
+      cCtx.lineWidth = 2;
+      cCtx.strokeRect(ox + 1, oy + 1, tileSize - 2, tileSize - 2);
+      bCtx.strokeStyle = '#363636';
+      bCtx.lineWidth = 2;
+      bCtx.strokeRect(ox + 1, oy + 1, tileSize - 2, tileSize - 2);
     }
   }
-  cCtx.strokeStyle = 'rgba(10, 14, 21, 0.52)';
-  cCtx.lineWidth = 2;
-  cCtx.strokeRect(1, 1, 254, 254);
-  cCtx.beginPath();
-  cCtx.moveTo(128, 0);
-  cCtx.lineTo(128, 256);
-  cCtx.moveTo(0, 128);
-  cCtx.lineTo(256, 128);
-  cCtx.stroke();
-  const carpetColor = configureTexture(carpetC, renderer, true, 8, 5, false);
+  const carpetColor = configureTexture(carpetC, renderer, true, 6, 3.5, false);
+  const carpetBump = configureTexture(carpetB, renderer, false, 6, 3.5, false);
+  const carpetNormal = configureTexture(
+    heightToNormalCanvas(carpetB, 2.0),
+    renderer,
+    false,
+    6,
+    3.5,
+    false,
+  );
+  const carpetRoughness = configureTexture(carpetR, renderer, false, 6, 3.5, false);
 
-  // Carpet loop weave bump map
-  const [carpetB, bCtx] = createCanvas(256, 256);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 2) {
-    for (let x = 0; x < 256; x += 2) {
-      const horiz = ((Math.floor(x / 128) + Math.floor(y / 128)) % 2) === 0;
-      const weave = horiz ? (y % 4 === 0 ? 18 : -10) : (x % 4 === 0 ? 18 : -10);
-      const grain = ((x * 13 + y * 29) % 20) - 10;
-      const v = Math.max(40, Math.min(220, 128 + weave + grain));
-      bCtx.fillStyle = `rgb(${v},${v},${v})`;
-      bCtx.fillRect(x, y, 2, 2);
-    }
-  }
-  bCtx.strokeStyle = '#383838';
-  bCtx.lineWidth = 3;
-  bCtx.strokeRect(0, 0, 256, 256);
-  bCtx.beginPath();
-  bCtx.moveTo(128, 0);
-  bCtx.lineTo(128, 256);
-  bCtx.moveTo(0, 128);
-  bCtx.lineTo(256, 128);
-  bCtx.stroke();
-  const carpetBump = configureTexture(carpetB, renderer, false, 8, 5, false);
-
-  // 2. Pantry matte ceramic tile with recessed warm grout (256x256)
+  // -------------------------------------------------------------------------
+  // 2. PANTRY MATTE/SATIN CERAMIC TILE (Color + Normal + Roughness)
+  // Glossy ceramic centers vs matte recessed grout
+  // -------------------------------------------------------------------------
   const [tileC, tCtx] = createCanvas(256, 256);
+  const [tileH, thCtx] = createCanvas(256, 256);
+  const [tileR, trCtx] = createCanvas(256, 256);
+
   tCtx.fillStyle = '#252a30';
   tCtx.fillRect(0, 0, 256, 256);
+  thCtx.fillStyle = '#3a3a3a';
+  thCtx.fillRect(0, 0, 256, 256);
+  trCtx.fillStyle = '#ebebeb'; // Chalky grout roughness
+  trCtx.fillRect(0, 0, 256, 256);
+
   for (let ty = 0; ty < 4; ty++) {
     for (let tx = 0; tx < 4; tx++) {
       const alt = (tx + ty) % 2 === 0;
-      tCtx.fillStyle = alt ? '#4d555e' : '#404850';
-      tCtx.fillRect(tx * 64 + 2, ty * 64 + 2, 60, 60);
-      tCtx.strokeStyle = 'rgba(255,255,255,0.06)';
+      const tone = ((tx * 11 + ty * 7) % 5) - 2;
+      const r = (alt ? 77 : 65) + tone * 2;
+      const g = (alt ? 85 : 73) + tone * 2;
+      const b = (alt ? 94 : 81) + tone * 2;
+      tCtx.fillStyle = `rgb(${r},${g},${b})`;
+      tCtx.fillRect(tx * 64 + 3, ty * 64 + 3, 58, 58);
+
+      tCtx.strokeStyle = 'rgba(255,255,255,0.08)';
       tCtx.lineWidth = 1;
-      tCtx.strokeRect(tx * 64 + 3, ty * 64 + 3, 58, 58);
+      tCtx.strokeRect(tx * 64 + 4, ty * 64 + 4, 56, 56);
+
+      thCtx.fillStyle = '#d4d4d4';
+      thCtx.fillRect(tx * 64 + 3, ty * 64 + 3, 58, 58);
+      thCtx.strokeStyle = '#a0a0a0';
+      thCtx.lineWidth = 2;
+      thCtx.strokeRect(tx * 64 + 3, ty * 64 + 3, 58, 58);
+
+      const tileRough = 86 + tone * 5; // Satin ceramic reflection
+      trCtx.fillStyle = `rgb(${tileRough},${tileRough},${tileRough})`;
+      trCtx.fillRect(tx * 64 + 3, ty * 64 + 3, 58, 58);
     }
   }
-  for (let i = 0; i < 620; i++) {
+  for (let i = 0; i < 650; i++) {
     const px = (i * 73) % 256;
     const py = (i * 139) % 256;
     tCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(15,20,25,0.08)';
     tCtx.fillRect(px, py, 2, 2);
   }
   const pantryTileColor = configureTexture(tileC, renderer, true, 3, 3, false);
+  const pantryTileNormal = configureTexture(
+    heightToNormalCanvas(tileH, 2.4),
+    renderer,
+    false,
+    3,
+    3,
+    false,
+  );
+  const pantryTileRoughness = configureTexture(tileR, renderer, false, 3, 3, false);
 
-  // 2B. Server & Evidence Vault raised anti-static floor panels
+  // -------------------------------------------------------------------------
+  // 2B. SERVER VAULT RAISED ANTI-STATIC FLOOR (Color + Bump + Normal)
+  // -------------------------------------------------------------------------
   const [vaultC, vCtx] = createCanvas(256, 256);
-  vCtx.fillStyle = '#181e27';
+  const [vaultB, vbCtx] = createCanvas(256, 256);
+  vCtx.fillStyle = '#161c25';
   vCtx.fillRect(0, 0, 256, 256);
+  vbCtx.fillStyle = '#383838';
+  vbCtx.fillRect(0, 0, 256, 256);
+
   for (let ty = 0; ty < 2; ty++) {
     for (let tx = 0; tx < 2; tx++) {
       const ox = tx * 128;
       const oy = ty * 128;
-      vCtx.fillStyle = (tx + ty) % 2 === 0 ? '#1f2632' : '#1b222c';
+      vCtx.fillStyle = (tx + ty) % 2 === 0 ? '#202836' : '#1b222e';
       vCtx.fillRect(ox + 2, oy + 2, 124, 124);
       vCtx.strokeStyle = '#334155';
       vCtx.lineWidth = 1;
       vCtx.strokeRect(ox + 4, oy + 4, 120, 120);
-      // Corner fastener bolts + airflow perforations
-      vCtx.fillStyle = '#475569';
-      vCtx.fillRect(ox + 8, oy + 8, 4, 4);
-      vCtx.fillRect(ox + 116, oy + 8, 4, 4);
-      vCtx.fillRect(ox + 8, oy + 116, 4, 4);
-      vCtx.fillRect(ox + 116, oy + 116, 4, 4);
+
+      vbCtx.fillStyle = '#b4b4b4';
+      vbCtx.fillRect(ox + 3, oy + 3, 122, 122);
+
+      // Corner hex bolts
+      vCtx.fillStyle = '#64748b';
+      vbCtx.fillStyle = '#e5e5e5';
+      [
+        [8, 8],
+        [116, 8],
+        [8, 116],
+        [116, 116],
+      ].forEach(([bx, by]) => {
+        vCtx.fillRect(ox + bx, oy + by, 4, 4);
+        vbCtx.fillRect(ox + bx, oy + by, 4, 4);
+      });
+
+      // Airflow vent grille holes on alternating tiles
       if ((tx + ty) % 2 === 1) {
-        vCtx.fillStyle = '#0d1219';
+        vCtx.fillStyle = '#0a0f16';
+        vbCtx.fillStyle = '#242424';
         for (let py = 30; py < 98; py += 10) {
           for (let px = 30; px < 98; px += 10) {
             vCtx.fillRect(ox + px, oy + py, 4, 4);
+            vbCtx.fillRect(ox + px, oy + py, 4, 4);
           }
         }
       }
     }
   }
   const vaultFloorColor = configureTexture(vaultC, renderer, true, 3, 3, false);
-
-  const [vaultB, vbCtx] = createCanvas(256, 256);
-  vbCtx.fillStyle = '#888888';
-  vbCtx.fillRect(0, 0, 256, 256);
-  vbCtx.strokeStyle = '#303030';
-  vbCtx.lineWidth = 4;
-  vbCtx.strokeRect(0, 0, 256, 256);
-  vbCtx.beginPath();
-  vbCtx.moveTo(128, 0);
-  vbCtx.lineTo(128, 256);
-  vbCtx.moveTo(0, 128);
-  vbCtx.lineTo(256, 128);
-  vbCtx.stroke();
   const vaultFloorBump = configureTexture(vaultB, renderer, false, 3, 3, false);
+  const vaultFloorNormal = configureTexture(
+    heightToNormalCanvas(vaultB, 2.6),
+    renderer,
+    false,
+    3,
+    3,
+    false,
+  );
 
-  // 3. Architectural office wall with subtle plaster tooth, acoustic panel seams & dark baseboard
+  // -------------------------------------------------------------------------
+  // 3. ARCHITECTURAL WALLS + PLASTER NORMAL & ACOUSTIC WALNUT SLAT PANEL
+  // -------------------------------------------------------------------------
   const [wallC, wCtx] = createCanvas(512, 256);
-  wCtx.fillStyle = '#58616d';
+  const [wallH, whCtx] = createCanvas(512, 256);
+
+  wCtx.fillStyle = '#5a6370';
   wCtx.fillRect(0, 0, 512, 256);
+  whCtx.fillStyle = '#909090';
+  whCtx.fillRect(0, 0, 512, 256);
+
   const grad = wCtx.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0, 'rgba(15, 20, 28, 0.32)');
-  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.05)');
+  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.06)');
   grad.addColorStop(0.86, 'rgba(15, 20, 28, 0.14)');
-  grad.addColorStop(1, 'rgba(10, 12, 18, 0.4)');
+  grad.addColorStop(1, 'rgba(10, 12, 18, 0.42)');
   wCtx.fillStyle = grad;
   wCtx.fillRect(0, 0, 512, 256);
-  for (let i = 0; i < 1200; i++) {
+
+  for (let i = 0; i < 1600; i++) {
     const px = (i * 97) % 512;
     const py = (i * 61) % 220;
-    wCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.026)';
+    const light = i % 2 === 0;
+    wCtx.fillStyle = light ? 'rgba(255,255,255,0.028)' : 'rgba(0,0,0,0.03)';
     wCtx.fillRect(px, py, 2, 2);
+    whCtx.fillStyle = light ? '#9a9a9a' : '#868686';
+    whCtx.fillRect(px, py, 2, 2);
   }
-  wCtx.strokeStyle = 'rgba(22, 28, 36, 0.32)';
+  wCtx.strokeStyle = 'rgba(22, 28, 36, 0.34)';
   wCtx.lineWidth = 2;
+  whCtx.strokeStyle = '#525252';
+  whCtx.lineWidth = 2;
   for (let x = 128; x < 512; x += 128) {
     wCtx.beginPath();
     wCtx.moveTo(x, 0);
     wCtx.lineTo(x, 224);
     wCtx.stroke();
+    whCtx.beginPath();
+    whCtx.moveTo(x, 0);
+    whCtx.lineTo(x, 224);
+    whCtx.stroke();
   }
-  // Chair rail / subtle brushed band & dark skirting baseboard
+  // Chair rail + skirting baseboard relief
   wCtx.fillStyle = '#333b46';
-  wCtx.fillRect(0, 168, 512, 6);
+  wCtx.fillRect(0, 168, 512, 7);
   wCtx.fillStyle = '#1f252e';
-  wCtx.fillRect(0, 226, 512, 30);
-  const wallColor = configureTexture(wallC, renderer, true, 2, 1, false);
+  wCtx.fillRect(0, 224, 512, 32);
 
-  // 3B. Deep Navy / Walnut-slat Acoustic Accent Wall Texture (SOC / Executive / Lobby)
+  whCtx.fillStyle = '#bdbdbd';
+  whCtx.fillRect(0, 168, 512, 7);
+  whCtx.fillStyle = '#c8c8c8';
+  whCtx.fillRect(0, 224, 512, 32);
+
+  const wallColor = configureTexture(wallC, renderer, true, 2, 1, false);
+  const wallNormal = configureTexture(heightToNormalCanvas(wallH, 2.0), renderer, false, 2, 1, false);
+
+  // 3B. Deep Navy / Walnut-slat Acoustic Accent Wall + 3D relief Normal
   const [wallAccC, waCtx] = createCanvas(512, 256);
-  waCtx.fillStyle = '#242e3d';
+  const [wallAccH, wahCtx] = createCanvas(512, 256);
+  waCtx.fillStyle = '#1e2837';
   waCtx.fillRect(0, 0, 512, 256);
+  wahCtx.fillStyle = '#343434';
+  wahCtx.fillRect(0, 0, 512, 256);
+
   for (let x = 0; x < 512; x += 16) {
-    waCtx.fillStyle = '#2d394b';
+    waCtx.fillStyle = x % 32 === 0 ? '#313e52' : '#2a3648';
     waCtx.fillRect(x + 2, 12, 10, 206);
-    waCtx.fillStyle = '#141a24';
+    waCtx.fillStyle = '#111722';
     waCtx.fillRect(x + 12, 12, 4, 206);
+
+    wahCtx.fillStyle = '#d8d8d8';
+    wahCtx.fillRect(x + 2, 12, 10, 206);
   }
   waCtx.fillStyle = '#19202b';
   waCtx.fillRect(0, 0, 512, 14);
   waCtx.fillRect(0, 222, 512, 34);
-  const wallAccentColor = configureTexture(wallAccC, renderer, true, 2, 1, false);
+  wahCtx.fillStyle = '#909090';
+  wahCtx.fillRect(0, 0, 512, 14);
+  wahCtx.fillRect(0, 222, 512, 34);
 
-  // 4. Rich Walnut Wood Laminate Desk Texture + Grain Bump
+  const wallAccentColor = configureTexture(wallAccC, renderer, true, 2, 1, false);
+  const wallAccentNormal = configureTexture(
+    heightToNormalCanvas(wallAccH, 3.0),
+    renderer,
+    false,
+    2,
+    1,
+    false,
+  );
+
+  // -------------------------------------------------------------------------
+  // 4. RICH WALNUT WOOD DESK TEXTURE + NORMAL + ROUGHNESS
+  // -------------------------------------------------------------------------
   const [woodC, wdCtx] = createCanvas(256, 256);
+  const [woodB, wb2Ctx] = createCanvas(256, 256);
+  const [woodR, wrCtx] = createCanvas(256, 256);
+
   wdCtx.fillStyle = '#5c4433';
   wdCtx.fillRect(0, 0, 256, 256);
+  wb2Ctx.fillStyle = '#808080';
+  wb2Ctx.fillRect(0, 0, 256, 256);
+  wrCtx.fillStyle = '#929292';
+  wrCtx.fillRect(0, 0, 256, 256);
+
   for (let y = 0; y < 256; y += 2) {
-    const wave = Math.sin(y * 0.14) * 5 + Math.cos(y * 0.05) * 4;
+    const wave = Math.sin(y * 0.14) * 6 + Math.cos(y * 0.05) * 4;
     const tone = ((y * 19) % 12) - 6 + Math.round(wave);
-    wdCtx.fillStyle = `rgb(${94 + tone}, ${69 + Math.round(tone * 0.8)}, ${51 + Math.round(tone * 0.6)})`;
+    wdCtx.fillStyle = `rgb(${96 + tone}, ${70 + Math.round(tone * 0.8)}, ${52 + Math.round(tone * 0.6)})`;
     wdCtx.fillRect(0, y, 256, 2);
+
+    const v = 128 + Math.round(Math.sin(y * 0.22) * 16 + (((y * 17) % 12) - 6));
+    wb2Ctx.fillStyle = `rgb(${v},${v},${v})`;
+    wb2Ctx.fillRect(0, y, 256, 2);
+
+    const rv = Math.max(96, Math.min(185, 138 - tone * 3));
+    wrCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    wrCtx.fillRect(0, y, 256, 2);
   }
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 48; i++) {
     const rx = (i * 53) % 240;
     const ry = (i * 37) % 250;
-    wdCtx.fillStyle = 'rgba(42, 28, 18, 0.22)';
+    wdCtx.fillStyle = 'rgba(42, 28, 18, 0.24)';
     wdCtx.fillRect(rx, ry, 28 + (i % 24), 2);
   }
   const woodDeskColor = configureTexture(woodC, renderer, true, 1, 1, false);
-
-  const [woodB, wb2Ctx] = createCanvas(256, 256);
-  wb2Ctx.fillStyle = '#808080';
-  wb2Ctx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 2) {
-    const v = 128 + Math.round(Math.sin(y * 0.22) * 14 + (((y * 17) % 12) - 6));
-    wb2Ctx.fillStyle = `rgb(${v},${v},${v})`;
-    wb2Ctx.fillRect(0, y, 256, 2);
-  }
   const woodBump = configureTexture(woodB, renderer, false, 1, 1, false);
+  const woodNormal = configureTexture(heightToNormalCanvas(woodB, 1.8), renderer, false, 1, 1, false);
+  const woodRoughness = configureTexture(woodR, renderer, false, 1, 1, false);
 
-  // 4B. Fine Twill Fabric Bump (for chairs, sofas, clothing sheen)
+  // 4B. Fine Twill Fabric Height + Tangent Normal (for clothing, chairs, sofas)
   const [fabC, fabCtx] = createCanvas(128, 128);
   fabCtx.fillStyle = '#808080';
   fabCtx.fillRect(0, 0, 128, 128);
   for (let y = 0; y < 128; y += 2) {
     for (let x = 0; x < 128; x += 2) {
-      const diag = ((x + y) % 6 === 0) ? 20 : ((x + y) % 6 === 2 ? -14 : 4);
+      const diag = (x + y) % 6 === 0 ? 24 : (x + y) % 6 === 2 ? -18 : 4;
       const v = 128 + diag;
       fabCtx.fillStyle = `rgb(${v},${v},${v})`;
       fabCtx.fillRect(x, y, 2, 2);
     }
   }
   const fabricBump = configureTexture(fabC, renderer, false, 3, 3, false);
+  const fabricNormal = configureTexture(heightToNormalCanvas(fabC, 1.7), renderer, false, 3, 3, false);
 
-  // 5A. Primary SOC Monitor Screen Texture (NIGHTWATCH SIEM + Waveform)
+  // 4C. Anisotropic Brushed Metal Roughness Map
+  const [metR, mrCtx] = createCanvas(128, 128);
+  mrCtx.fillStyle = '#505050';
+  mrCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y++) {
+    const streak = ((y * 29) % 30) - 15;
+    const v = Math.max(40, Math.min(130, 74 + streak));
+    mrCtx.fillStyle = `rgb(${v},${v},${v})`;
+    mrCtx.fillRect(0, y, 128, 1);
+  }
+  const metalRoughness = configureTexture(metR, renderer, false, 2, 2, false);
+
+  // -------------------------------------------------------------------------
+  // 5. MONITOR SCREENS (SIEM, NetFlow, Executive Governance, Diagnostics)
+  // -------------------------------------------------------------------------
   const [crtC, crtCtx] = createCanvas(256, 192);
   crtCtx.fillStyle = '#061317';
   crtCtx.fillRect(0, 0, 256, 192);
@@ -294,12 +491,10 @@ export function createProceduralOfficeTextures(
   crtCtx.fillRect(18, 82, 82, 5);
   crtCtx.fillStyle = '#38bdf8';
   crtCtx.fillRect(18, 94, 102, 5);
-  // Right panel host health bars
   for (let i = 0; i < 5; i++) {
     crtCtx.fillStyle = i === 1 ? '#f59e0b' : '#10b981';
     crtCtx.fillRect(172, 42 + i * 14, 58 - i * 6, 7);
   }
-  // Telemetry waveform
   crtCtx.strokeStyle = '#34d399';
   crtCtx.lineWidth = 1.5;
   crtCtx.beginPath();
@@ -315,7 +510,6 @@ export function createProceduralOfficeTextures(
   }
   const crtScreenTexture = configureTexture(crtC, renderer, true, 1, 1, false);
 
-  // 5B. Secondary Telemetry / Network Graph Monitor
   const [crt2C, crt2Ctx] = createCanvas(256, 192);
   crt2Ctx.fillStyle = '#08111b';
   crt2Ctx.fillRect(0, 0, 256, 192);
@@ -352,7 +546,6 @@ export function createProceduralOfficeTextures(
   }
   const crtSecondaryTexture = configureTexture(crt2C, renderer, true, 1, 1, false);
 
-  // 5C. Executive Governance Dashboard Screen
   const [execC, execCtx] = createCanvas(256, 192);
   execCtx.fillStyle = '#0c1220';
   execCtx.fillRect(0, 0, 256, 192);
@@ -372,7 +565,6 @@ export function createProceduralOfficeTextures(
   execCtx.fillText('SLA', 110, 72);
   execCtx.fillStyle = '#fbbf24';
   execCtx.fillText('LOW', 190, 72);
-  // Bar graph
   const bars = [48, 62, 54, 72, 68, 84, 78, 90];
   bars.forEach((h, i) => {
     execCtx.fillStyle = i > 5 ? '#38bdf8' : '#64748b';
@@ -380,7 +572,6 @@ export function createProceduralOfficeTextures(
   });
   const execScreenTexture = configureTexture(execC, renderer, true, 1, 1, false);
 
-  // 5D. Server Vault Diagnostics Terminal Screen
   const [srvC, srvCtx] = createCanvas(256, 192);
   srvCtx.fillStyle = '#05120e';
   srvCtx.fillRect(0, 0, 256, 192);
@@ -399,7 +590,9 @@ export function createProceduralOfficeTextures(
   }
   const serverDiagTexture = configureTexture(srvC, renderer, true, 1, 1, false);
 
-  // 6. High-res Shift Briefing Whiteboard with diagrams & sticky notes
+  // -------------------------------------------------------------------------
+  // 6. ENVIRONMENTAL SIGNAGE, BOARDS, PHOTOS, CHARTER ART & CLOCK
+  // -------------------------------------------------------------------------
   const [wbC, wbCtx] = createCanvas(512, 320);
   wbCtx.fillStyle = '#dde3e9';
   wbCtx.fillRect(0, 0, 512, 320);
@@ -417,7 +610,6 @@ export function createProceduralOfficeTextures(
   wbCtx.fillStyle = '#b45309';
   wbCtx.font = 'bold 15px monospace';
   wbCtx.fillText('! Escalate verified IOC anomalies', 24, 182);
-  // Hand-drawn topology sketch
   wbCtx.strokeStyle = '#1d4ed8';
   wbCtx.lineWidth = 2;
   wbCtx.strokeRect(320, 175, 152, 108);
@@ -427,7 +619,6 @@ export function createProceduralOfficeTextures(
   wbCtx.moveTo(380, 207);
   wbCtx.lineTo(410, 247);
   wbCtx.stroke();
-  // Sticky notes pinned to whiteboard corners
   wbCtx.fillStyle = '#fde047';
   wbCtx.fillRect(28, 224, 72, 68);
   wbCtx.fillStyle = '#93c5fd';
@@ -439,7 +630,6 @@ export function createProceduralOfficeTextures(
   wbCtx.fillText('OK!', 46, 282);
   const whiteboardTexture = configureTexture(wbC, renderer, true, 1, 1, false);
 
-  // 6B. Cork Notice Board Texture (Pantry / Corridor)
   const [corkC, corkCtx] = createCanvas(256, 192);
   corkCtx.fillStyle = '#8b6542';
   corkCtx.fillRect(0, 0, 256, 192);
@@ -462,7 +652,6 @@ export function createProceduralOfficeTextures(
   corkCtx.fillText('NO TAILGATE', 142, 48);
   const corkboardTexture = configureTexture(corkC, renderer, true, 1, 1, false);
 
-  // 6C. Corporate Asterion Lobby Emblem Sign
   const [signC, signCtx] = createCanvas(512, 160);
   signCtx.fillStyle = '#0f172a';
   signCtx.fillRect(0, 0, 512, 160);
@@ -487,24 +676,28 @@ export function createProceduralOfficeTextures(
   signCtx.fillText('NIGHTWATCH SECURITY OPERATIONS', 98, 112);
   const lobbySignTexture = configureTexture(signC, renderer, true, 1, 1, false);
 
-  // 6D. Server Rack Perforated Mesh Front Texture
   const [rackC, rkCtx] = createCanvas(256, 512);
   rkCtx.fillStyle = '#151921';
   rkCtx.fillRect(0, 0, 256, 512);
   rkCtx.strokeStyle = '#2d3645';
   rkCtx.lineWidth = 6;
   rkCtx.strokeRect(6, 6, 244, 500);
-  for (let u = 0; u < 12; u++) {
-    const uy = 24 + u * 39;
+  // Asset tag header plate
+  rkCtx.fillStyle = '#0f172a';
+  rkCtx.fillRect(20, 12, 216, 14);
+  rkCtx.fillStyle = '#38bdf8';
+  rkCtx.font = 'bold 9px monospace';
+  rkCtx.fillText('ASTERION // NODE-CORE RACK', 26, 22);
+  for (let u = 0; u < 11; u++) {
+    const uy = 38 + u * 42;
     rkCtx.fillStyle = '#1c222d';
-    rkCtx.fillRect(20, uy, 216, 33);
+    rkCtx.fillRect(20, uy, 216, 35);
     rkCtx.fillStyle = '#0c1016';
     for (let px = 28; px < 192; px += 6) {
-      for (let py = uy + 6; py < uy + 28; py += 6) {
+      for (let py = uy + 6; py < uy + 29; py += 6) {
         rkCtx.fillRect(px, py, 3, 3);
       }
     }
-    // Status LED dots
     rkCtx.fillStyle = u % 4 === 1 ? '#f59e0b' : '#10b981';
     rkCtx.fillRect(206, uy + 10, 8, 5);
     rkCtx.fillStyle = '#38bdf8';
@@ -512,7 +705,6 @@ export function createProceduralOfficeTextures(
   }
   const serverRackFrontTexture = configureTexture(rackC, renderer, true, 1, 1, false);
 
-  // 6E. Hazard Floor Stripe for Server Vault doorway/perimeter
   const [hazC, hCtx] = createCanvas(128, 128);
   hCtx.fillStyle = '#1e242d';
   hCtx.fillRect(0, 0, 128, 128);
@@ -528,7 +720,175 @@ export function createProceduralOfficeTextures(
   }
   const cautionStripeTexture = configureTexture(hazC, renderer, true, 8, 1, false);
 
-  // 7. Distant Night City Skyline backdrop texture (1024x384)
+  // 6F. Employee Roster Portrait Wall Gallery (North Corridor / Lobby)
+  const [empC, empCtx] = createCanvas(512, 256);
+  empCtx.fillStyle = '#151c26';
+  empCtx.fillRect(0, 0, 512, 256);
+  empCtx.strokeStyle = '#334155';
+  empCtx.lineWidth = 4;
+  empCtx.strokeRect(8, 8, 496, 240);
+  empCtx.fillStyle = '#e2e8f0';
+  empCtx.font = 'bold 18px monospace';
+  empCtx.fillText('ASTERION SOC // OPERATIONS ROSTER', 24, 36);
+
+  const cards = [
+    { name: 'ELENA PARK', role: 'IR LEAD', bg: '#3f2230', skin: '#dab497', hair: '#181316', badge: '#38bdf8' },
+    { name: 'MARCUS VANCE', role: 'SR ANALYST', bg: '#26332c', skin: '#a47252', hair: '#171518', badge: '#10b981' },
+    { name: 'DEVON REYES', role: 'SYS ENG', bg: '#262d38', skin: '#8b5f44', hair: '#131317', badge: '#f59e0b' },
+    { name: 'PRIYA NAIR', role: 'DAY ANALYST', bg: '#203b42', skin: '#b17d57', hair: '#141217', badge: '#a855f7' },
+  ];
+  cards.forEach((c, idx) => {
+    const cx = 22 + idx * 120;
+    const cy = 54;
+    empCtx.fillStyle = '#0f172a';
+    empCtx.fillRect(cx, cy, 108, 174);
+    empCtx.strokeStyle = c.badge;
+    empCtx.lineWidth = 2;
+    empCtx.strokeRect(cx + 2, cy + 2, 104, 170);
+    // Portrait vignette background
+    empCtx.fillStyle = c.bg;
+    empCtx.fillRect(cx + 10, cy + 12, 88, 102);
+    // Stylized shoulder & head silhouette inside frame
+    empCtx.fillStyle = c.badge;
+    empCtx.fillRect(cx + 26, cy + 84, 56, 30);
+    empCtx.fillStyle = c.skin;
+    empCtx.beginPath();
+    empCtx.arc(cx + 54, cy + 56, 20, 0, Math.PI * 2);
+    empCtx.fill();
+    empCtx.fillStyle = c.hair;
+    empCtx.beginPath();
+    empCtx.arc(cx + 54, cy + 50, 21, Math.PI, Math.PI * 2);
+    empCtx.fill();
+    if (idx === 0 || idx === 3) {
+      empCtx.fillRect(cx + 33, cy + 50, 7, 36);
+      empCtx.fillRect(cx + 68, cy + 50, 7, 36);
+    }
+    empCtx.fillStyle = '#f8fafc';
+    empCtx.font = 'bold 11px monospace';
+    empCtx.fillText(c.name, cx + 10, cy + 136);
+    empCtx.fillStyle = c.badge;
+    empCtx.font = 'bold 10px monospace';
+    empCtx.fillText(c.role, cx + 10, cy + 154);
+  });
+  const teamPhotoWallTexture = configureTexture(empC, renderer, true, 1, 1, false);
+
+  // 6G. Safety & Security Compliance Wall Poster
+  const [safC, safCtx] = createCanvas(256, 320);
+  safCtx.fillStyle = '#e2e8f0';
+  safCtx.fillRect(0, 0, 256, 320);
+  safCtx.fillStyle = '#0f172a';
+  safCtx.fillRect(0, 0, 256, 54);
+  safCtx.fillStyle = '#38bdf8';
+  safCtx.font = 'bold 16px monospace';
+  safCtx.fillText('SECURITY PROTOCOL', 26, 33);
+  safCtx.strokeStyle = '#334155';
+  safCtx.lineWidth = 3;
+  safCtx.strokeRect(20, 74, 216, 130);
+  // Schematic floor outline
+  safCtx.strokeStyle = '#0284c7';
+  safCtx.strokeRect(42, 94, 68, 86);
+  safCtx.strokeRect(110, 94, 64, 86);
+  safCtx.strokeRect(174, 94, 42, 86);
+  safCtx.fillStyle = '#10b981';
+  safCtx.fillRect(36, 128, 12, 18);
+  safCtx.fillStyle = '#dc2626';
+  safCtx.fillRect(104, 152, 10, 10);
+  safCtx.fillStyle = '#1e293b';
+  safCtx.font = 'bold 13px monospace';
+  safCtx.fillText('1. BADGE ALWAYS VISIBLE', 24, 236);
+  safCtx.fillText('2. ESCALATE ANOMALIES', 24, 260);
+  safCtx.fillText('3. WEST EXIT -> LOBBY', 24, 284);
+  const safetyPosterTexture = configureTexture(safC, renderer, true, 1, 1, false);
+
+  // 6H. Executive Suite Cyber Threat Map / Governance Charter Art
+  const [exArtC, exArtCtx] = createCanvas(512, 320);
+  exArtCtx.fillStyle = '#0b1322';
+  exArtCtx.fillRect(0, 0, 512, 320);
+  exArtCtx.strokeStyle = '#1e3a5f';
+  exArtCtx.lineWidth = 2;
+  for (let gx = 32; gx < 512; gx += 48) {
+    exArtCtx.beginPath();
+    exArtCtx.moveTo(gx, 20);
+    exArtCtx.lineTo(gx, 260);
+    exArtCtx.stroke();
+  }
+  for (let gy = 32; gy < 260; gy += 48) {
+    exArtCtx.beginPath();
+    exArtCtx.moveTo(20, gy);
+    exArtCtx.lineTo(492, gy);
+    exArtCtx.stroke();
+  }
+  // Global network arcs
+  exArtCtx.strokeStyle = '#38bdf8';
+  exArtCtx.lineWidth = 2.5;
+  const hubs = [
+    [96, 110],
+    [220, 88],
+    [290, 150],
+    [408, 102],
+    [168, 196],
+  ];
+  for (let i = 0; i < hubs.length; i++) {
+    const [hx, hy] = hubs[i];
+    const [hx2, hy2] = hubs[(i + 1) % hubs.length];
+    exArtCtx.beginPath();
+    exArtCtx.moveTo(hx, hy);
+    exArtCtx.quadraticCurveTo((hx + hx2) / 2, Math.min(hy, hy2) - 36, hx2, hy2);
+    exArtCtx.stroke();
+  }
+  hubs.forEach(([hx, hy], idx) => {
+    exArtCtx.fillStyle = idx === 2 ? '#f59e0b' : '#38bdf8';
+    exArtCtx.beginPath();
+    exArtCtx.arc(hx, hy, 7, 0, Math.PI * 2);
+    exArtCtx.fill();
+  });
+  exArtCtx.fillStyle = '#94a3b8';
+  exArtCtx.font = 'bold 16px monospace';
+  exArtCtx.fillText('ASTERION GLOBAL DEFENSE POSTURE', 26, 294);
+  const execCharterTexture = configureTexture(exArtC, renderer, true, 1, 1, false);
+
+  // 6I. Analog Wall Clock Face Texture
+  const [clkC, clkCtx] = createCanvas(256, 256);
+  clkCtx.fillStyle = '#e8edf3';
+  clkCtx.fillRect(0, 0, 256, 256);
+  clkCtx.strokeStyle = '#1e293b';
+  clkCtx.lineWidth = 6;
+  clkCtx.beginPath();
+  clkCtx.arc(128, 128, 114, 0, Math.PI * 2);
+  clkCtx.stroke();
+  for (let h = 0; h < 12; h++) {
+    const a = (h / 12) * Math.PI * 2;
+    clkCtx.strokeStyle = h % 3 === 0 ? '#0f172a' : '#64748b';
+    clkCtx.lineWidth = h % 3 === 0 ? 5 : 3;
+    clkCtx.beginPath();
+    clkCtx.moveTo(128 + Math.sin(a) * 88, 128 - Math.cos(a) * 88);
+    clkCtx.lineTo(128 + Math.sin(a) * 104, 128 - Math.cos(a) * 104);
+    clkCtx.stroke();
+  }
+  clkCtx.fillStyle = '#334155';
+  clkCtx.font = 'bold 13px monospace';
+  clkCtx.fillText('ASTERION', 95, 86);
+  // Hour & minute hands (pointing ~23:10 night shift aesthetic)
+  clkCtx.strokeStyle = '#0f172a';
+  clkCtx.lineWidth = 7;
+  clkCtx.beginPath();
+  clkCtx.moveTo(128, 128);
+  clkCtx.lineTo(96, 82);
+  clkCtx.stroke();
+  clkCtx.lineWidth = 4;
+  clkCtx.beginPath();
+  clkCtx.moveTo(128, 128);
+  clkCtx.lineTo(186, 86);
+  clkCtx.stroke();
+  clkCtx.fillStyle = '#ef4444';
+  clkCtx.beginPath();
+  clkCtx.arc(128, 128, 7, 0, Math.PI * 2);
+  clkCtx.fill();
+  const wallClockTexture = configureTexture(clkC, renderer, true, 1, 1, false);
+
+  // -------------------------------------------------------------------------
+  // 7. DISTANT NIGHT CITY SKYLINE BACKDROP
+  // -------------------------------------------------------------------------
   const [skyC, skyCtx] = createCanvas(1024, 384);
   const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 384);
   skyGrad.addColorStop(0, '#050811');
@@ -538,14 +898,12 @@ export function createProceduralOfficeTextures(
   skyCtx.fillStyle = skyGrad;
   skyCtx.fillRect(0, 0, 1024, 384);
 
-  // Subtle harbor moonlit horizon glow
   const moonGlow = skyCtx.createRadialGradient(780, 96, 10, 780, 96, 180);
   moonGlow.addColorStop(0, 'rgba(147, 197, 253, 0.25)');
   moonGlow.addColorStop(1, 'rgba(147, 197, 253, 0)');
   skyCtx.fillStyle = moonGlow;
   skyCtx.fillRect(580, 0, 400, 280);
 
-  // Background silhouette layer
   const backTowers = [
     { x: 40, w: 92, h: 215 },
     { x: 185, w: 112, h: 265 },
@@ -559,7 +917,6 @@ export function createProceduralOfficeTextures(
     skyCtx.fillRect(b.x, 384 - b.h, b.w, b.h);
   }
 
-  // Foreground tower silhouettes with crisp lit office windows & aviation beacons
   const buildings = [
     { x: 12, w: 78, h: 235 },
     { x: 96, w: 96, h: 285 },
@@ -592,7 +949,9 @@ export function createProceduralOfficeTextures(
   }
   const skylineNightTexture = configureTexture(skyC, renderer, true, 1, 1, false);
 
-  // 8. Soft radial contact shadow disc (128x128)
+  // -------------------------------------------------------------------------
+  // 8. SOFT RADIAL CONTACT SHADOW DISC
+  // -------------------------------------------------------------------------
   const [shadC, sCtx] = createCanvas(128, 128);
   const rad = sCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
   rad.addColorStop(0, 'rgba(0, 0, 0, 0.68)');
@@ -605,14 +964,25 @@ export function createProceduralOfficeTextures(
   const allTextures = [
     carpetColor,
     carpetBump,
+    carpetNormal,
+    carpetRoughness,
     pantryTileColor,
+    pantryTileNormal,
+    pantryTileRoughness,
     vaultFloorColor,
     vaultFloorBump,
+    vaultFloorNormal,
     wallColor,
+    wallNormal,
     wallAccentColor,
+    wallAccentNormal,
     woodDeskColor,
     woodBump,
+    woodNormal,
+    woodRoughness,
     fabricBump,
+    fabricNormal,
+    metalRoughness,
     crtScreenTexture,
     crtSecondaryTexture,
     execScreenTexture,
@@ -622,6 +992,10 @@ export function createProceduralOfficeTextures(
     lobbySignTexture,
     serverRackFrontTexture,
     cautionStripeTexture,
+    teamPhotoWallTexture,
+    safetyPosterTexture,
+    execCharterTexture,
+    wallClockTexture,
     skylineNightTexture,
     contactShadowTexture,
   ];
@@ -629,14 +1003,25 @@ export function createProceduralOfficeTextures(
   return {
     carpetColor,
     carpetBump,
+    carpetNormal,
+    carpetRoughness,
     pantryTileColor,
+    pantryTileNormal,
+    pantryTileRoughness,
     vaultFloorColor,
     vaultFloorBump,
+    vaultFloorNormal,
     wallColor,
+    wallNormal,
     wallAccentColor,
+    wallAccentNormal,
     woodDeskColor,
     woodBump,
+    woodNormal,
+    woodRoughness,
     fabricBump,
+    fabricNormal,
+    metalRoughness,
     crtScreenTexture,
     crtSecondaryTexture,
     execScreenTexture,
@@ -646,6 +1031,10 @@ export function createProceduralOfficeTextures(
     lobbySignTexture,
     serverRackFrontTexture,
     cautionStripeTexture,
+    teamPhotoWallTexture,
+    safetyPosterTexture,
+    execCharterTexture,
+    wallClockTexture,
     skylineNightTexture,
     contactShadowTexture,
     dispose: () => {
