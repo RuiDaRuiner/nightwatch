@@ -271,4 +271,8 @@ export interface SocState {
   nextActionSeq: number;
   lastEventGenSimMinute: number;
   lastScenarioCheckSimMinute: number;
+  /** Historical counts preserved when old closed Endless Ops records age out */
+  archivedClosedAlertsCount?: number;
+  archivedClosedIncidentsCount?: number;
+  archivedPirReportsCount?: number;
 }

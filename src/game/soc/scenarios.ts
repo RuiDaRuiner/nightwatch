@@ -571,4 +571,208 @@ export const SCENARIO_TRUTHS: Record<string, ScenarioTruth> = {
       'Revoke the rogue OAuth session grant for claire.vance rather than taking enterprise mail/SSO offline.',
     summaryNote: 'Unverified third-party OAuth app obtained Mail.ReadWrite consent.',
   },
+  md_idp_spray: {
+    scenarioKey: 'md_idp_spray',
+    expectedVerdict: 'Malicious',
+    requiresContainment: true,
+    recommendedActions: ['block_indicator', 'revoke_sessions', 'enable_monitoring'],
+    avoidIsolatingAssets: ['AST-IDP-01'],
+    overreactionWarning:
+      'Do not isolate shared identity provider AST-IDP-01; block the attacking IP and rotate targeted sessions.',
+    summaryNote: 'Automated credential stuffing burst targeted regional VPN accounts.',
+  },
+  md_sales_beacon: {
+    scenarioKey: 'md_sales_beacon',
+    expectedVerdict: 'Malicious',
+    requiresContainment: true,
+    recommendedActions: ['isolate_endpoint', 'block_indicator', 'preserve_snapshot'],
+    avoidIsolatingAssets: ['AST-DB-CORE01'],
+    overreactionWarning:
+      'Isolate the affected sales endpoint WKSTN-SLS-019 and sinkhole the C2 domain cleanly.',
+    summaryNote: 'Sales laptop spawned suspicious PowerShell download cradle beaconing externally.',
+  },
+  md_cloud_snapshot_share: {
+    scenarioKey: 'md_cloud_snapshot_share',
+    expectedVerdict: 'Misconfiguration',
+    requiresContainment: true,
+    recommendedActions: ['request_it_support', 'notify_owner', 'enable_monitoring'],
+    avoidIsolatingAssets: ['AST-BKP-01', 'AST-CLD-REG01'],
+    overreactionWarning:
+      'Coordinate private snapshot revocation with Cloud Ops rather than taking production backups offline.',
+    summaryNote: 'External snapshot share permission misconfigured on dev-mirror export.',
+  },
+  md_maint_cert_renew: {
+    scenarioKey: 'md_maint_cert_renew',
+    expectedVerdict: 'Benign / Change Ticket',
+    requiresContainment: false,
+    recommendedActions: ['enable_monitoring'],
+    avoidIsolatingAssets: ['AST-VPN-GW02', 'AST-MAIL-GW01'],
+    overreactionWarning:
+      'Routine automated TLS certificate renewal under IT Ops change policy is benign.',
+    summaryNote: 'Automated ACME certificate rotation verified against IT change schedule.',
+  },
+  shift5_payroll_noise: {
+    scenarioKey: 'shift5_payroll_noise',
+    expectedVerdict: 'Benign / Change Ticket',
+    requiresContainment: false,
+    recommendedActions: ['enable_monitoring', 'notify_owner'],
+    avoidIsolatingAssets: ['AST-FIN-PAY01', 'AST-DB-CORE01'],
+    overreactionWarning:
+      'AST-FIN-PAY01 is processing the scheduled Friday payroll reconciliation batch. Isolating payroll infrastructure causes immediate business outage.',
+    summaryNote: 'Scheduled Friday Finance batch reconciliation checksum burst (Benign).',
+  },
 };
+
+export interface MultiDayScenarioTemplate {
+  key: string;
+  title: string;
+  severity: AlertSeverity;
+  confidence: number;
+  source: TelemetryEvent['source'];
+  category: TelemetryEvent['category'];
+  assetId: string;
+  userRef: string;
+  businessImpact: string;
+  detectionRationale: string;
+  summary: string;
+  recommendedAction: string;
+  metadata: Record<string, string>;
+  guidedSteps: Array<{ label: string; hint: string }>;
+}
+
+export const SHIFT5_PAYROLL_SCENARIO: MultiDayScenarioTemplate = {
+  key: 'shift5_payroll_noise',
+  title: 'High-Volume Friday Payroll Ledger Sync Burst on AST-FIN-PAY01',
+  severity: 'High',
+  confidence: 68,
+  source: 'Cloud Audit',
+  category: 'DataAccess',
+  assetId: 'AST-FIN-PAY01',
+  userRef: 'svc-payroll-sync',
+  businessImpact: 'High — Payroll Engine AST-FIN-PAY01 drives Friday employee disbursement.',
+  detectionRationale:
+    'Ledger API volume spiked 3.2x above baseline during overnight Friday close.',
+  summary:
+    'svc-payroll-sync opened 480 batch validation reads against AST-FIN-PAY01 matching scheduled Friday batch schedule.',
+  recommendedAction:
+    'Verify Friday payroll close schedule or accept Marcus supervised check; monitor passively instead of isolating AST-FIN-PAY01.',
+  metadata: { batchWindow: 'FRI-CLOSE-05', rowsChecked: '48000', signer: 'Finance-Batch-Cert' },
+  guidedSteps: [
+    {
+      label: 'Check AST-FIN-PAY01 baseline & Friday close window',
+      hint: 'svc-payroll-sync is expected during scheduled payroll close windows.',
+    },
+    {
+      label: 'Accept Marcus verification check or monitor without isolating AST-FIN-PAY01',
+      hint: 'Do not isolate payroll infrastructure on scheduled batch traffic.',
+    },
+  ],
+};
+
+export const MULTI_DAY_SCENARIOS: readonly MultiDayScenarioTemplate[] = [
+  {
+    key: 'md_idp_spray',
+    title: 'Distributed Password Spray Targeting Regional VPN Portal',
+    severity: 'High',
+    confidence: 85,
+    source: 'Identity Gateway',
+    category: 'Authentication',
+    assetId: 'AST-IDP-01',
+    userRef: 'm.keller',
+    businessImpact: 'High — Sustained credential stuffing risks unauthorized VPN session access.',
+    detectionRationale: '42 failed logins across 11 accounts originated from Tor/residential proxy pool 198.51.100.77.',
+    summary:
+      'AST-IDP-01 logged rapid password-spray failures with one late-shift MFA prompt on m.keller.',
+    recommendedAction:
+      'Block source IP 198.51.100.77, revoke active sessions if needed, and keep AST-IDP-01 online.',
+    metadata: { sourceIp: '198.51.100.77', targetedAccounts: '11', protocol: 'SAML/VPN' },
+    guidedSteps: [
+      {
+        label: 'Inspect authentication failure burst & check user baseline',
+        hint: 'Verify whether any targeted account accepted MFA push.',
+      },
+      {
+        label: 'Block attacking IP indicator without isolating shared AST-IDP-01',
+        hint: 'AST-IDP-01 serves all 10+ enterprise systems.',
+      },
+    ],
+  },
+  {
+    key: 'md_sales_beacon',
+    title: 'Encoded PowerShell Process & Periodic C2 Beacon on Sales Laptop',
+    severity: 'Critical',
+    confidence: 90,
+    source: 'Endpoint EDR',
+    category: 'Process',
+    assetId: 'WKSTN-FIN-014',
+    userRef: 'claire.vance',
+    businessImpact: 'Critical — Compromised corporate endpoint risks lateral movement into Finance.',
+    detectionRationale: 'Endpoint EDR flagged -EncodedCommand spawn reaching external domain sync-edge.example.',
+    summary:
+      'Workstation spawned obfuscated powershell.exe issuing 60-second HTTPS heartbeats to sync-edge.example.',
+    recommendedAction:
+      'Escalate to Incident, preserve forensic snapshot, isolate endpoint, and block sync-edge.example.',
+    metadata: { process: 'powershell.exe', beaconDomain: 'sync-edge.example', intervalSec: '60' },
+    guidedSteps: [
+      {
+        label: 'Pin EDR process telemetry & verify change ticket absence',
+        hint: 'EncodedCommand beacons outside #IT-* tickets require containment.',
+      },
+      {
+        label: 'Isolate endpoint and preserve volatile forensic snapshot',
+        hint: 'Notify Finance owner claire.vance alongside containment.',
+      },
+    ],
+  },
+  {
+    key: 'md_cloud_snapshot_share',
+    title: 'Cross-Account Cloud Snapshot Export Permission Detected',
+    severity: 'Medium',
+    confidence: 78,
+    source: 'Cloud Audit',
+    category: 'CloudAPI',
+    assetId: 'AST-CLD-REG01',
+    userRef: 'svc-telemetry',
+    businessImpact: 'Medium — Snapshot share misconfiguration may expose staging configuration artifacts.',
+    detectionRationale: 'ModifySnapshotAttribute added external AWS/Cloud account ID outside approved org list.',
+    summary:
+      'Cloud Audit recorded external snapshot share modification on AST-CLD-REG01 by svc-telemetry.',
+    recommendedAction:
+      'Classify as Misconfiguration, request IT/Cloud Ops remediation, and notify Engineering owner.',
+    metadata: { api: 'ModifySnapshotAttribute', externalPrincipal: 'acct-991827', status: 'Flagged' },
+    guidedSteps: [
+      {
+        label: 'Check AST-CLD-REG01 baseline & change approvals',
+        hint: 'No maintenance ticket matches external account sharing.',
+      },
+      {
+        label: 'Coordinate IT/Cloud remediation & notify owner',
+        hint: 'Avoid taking production telemetry buckets offline abruptly.',
+      },
+    ],
+  },
+  {
+    key: 'md_maint_cert_renew',
+    title: 'Overnight Automated TLS Certificate Rotation on Mail Gateway',
+    severity: 'Low',
+    confidence: 48,
+    source: 'DNS Resolver',
+    category: 'System',
+    assetId: 'AST-MAIL-GW01',
+    userRef: 'svc-certbot',
+    businessImpact: 'Low — Routine maintenance verification only; mail flow nominal.',
+    detectionRationale: 'ACME DNS-01 TXT challenge and nginx reload triggered brief TLS handshake reset.',
+    summary:
+      'AST-MAIL-GW01 completed automated Let’s Encrypt/ACME renewal and reloaded mail relay daemon.',
+    recommendedAction:
+      'Verify expected certificate serial & close/monitor as Benign (do NOT isolate AST-MAIL-GW01).',
+    metadata: { challenge: 'DNS-01', issuer: 'Asterion-Internal-CA', ticketRef: '#OPS-CERT-AUTO' },
+    guidedSteps: [
+      {
+        label: 'Verify scheduled certificate renewal metadata',
+        hint: 'Expected automated maintenance — safe to close cleanly.',
+      },
+    ],
+  },
+];
+

@@ -22,6 +22,8 @@ export interface CharacterRig {
   shadowDisc: THREE.Mesh;
   gaitPhase: number;
   lastStepHalf: number;
+  dispose: () => void;
+  getTrackedResourceCounts: () => { geometries: number; materials: number };
 }
 
 export const PLAYER_PALETTE: CharacterPalette = {
@@ -81,16 +83,31 @@ export function createCharacterRig(
   contactShadowTex: THREE.Texture,
   castShadows: boolean,
 ): CharacterRig {
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  let isDisposed = false;
+
+  const trackGeo = <T extends THREE.BufferGeometry>(geo: T): T => {
+    geometries.push(geo);
+    return geo;
+  };
+  const trackMat = <T extends THREE.Material>(mat: T): T => {
+    materials.push(mat);
+    return mat;
+  };
+
   const group = new THREE.Group();
 
-  // Grounded contact shadow disc (y = 0.015 above floor)
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: contactShadowTex,
-    transparent: true,
-    opacity: 0.55,
-    depthWrite: false,
-  });
-  const shadowDisc = new THREE.Mesh(new THREE.CircleGeometry(0.42, 16), shadowMat);
+  // Grounded contact shadow disc (y = 0.015 above floor); contactShadowTex is shared & owned by OfficeTextureSet
+  const shadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    }),
+  );
+  const shadowDisc = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.42, 16)), shadowMat);
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.015;
   group.add(shadowDisc);
@@ -98,56 +115,70 @@ export function createCharacterRig(
   const bodyPivot = new THREE.Group();
   group.add(bodyPivot);
 
-  const fabricMat = new THREE.MeshStandardMaterial({
-    color: palette.shirt,
-    roughness: 0.82,
-    metalness: 0.04,
-  });
-  const pantsMat = new THREE.MeshStandardMaterial({
-    color: palette.pants,
-    roughness: 0.86,
-    metalness: 0.03,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: palette.skin,
-    roughness: 0.72,
-    metalness: 0.02,
-  });
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: palette.hair,
-    roughness: 0.9,
-    metalness: 0.05,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: palette.vestOrTie,
-    roughness: 0.55,
-    metalness: 0.12,
-  });
-  const shoeMat = new THREE.MeshStandardMaterial({
-    color: 0x141518,
-    roughness: 0.42,
-    metalness: 0.15,
-  });
-  const badgeMat = new THREE.MeshStandardMaterial({
-    color: palette.lanyard,
-    roughness: 0.3,
-    metalness: 0.25,
-    emissive: palette.lanyard,
-    emissiveIntensity: 0.15,
-  });
+  const fabricMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: palette.shirt,
+      roughness: 0.82,
+      metalness: 0.04,
+    }),
+  );
+  const pantsMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: palette.pants,
+      roughness: 0.86,
+      metalness: 0.03,
+    }),
+  );
+  const skinMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: palette.skin,
+      roughness: 0.72,
+      metalness: 0.02,
+    }),
+  );
+  const hairMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: palette.hair,
+      roughness: 0.9,
+      metalness: 0.05,
+    }),
+  );
+  const trimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: palette.vestOrTie,
+      roughness: 0.55,
+      metalness: 0.12,
+    }),
+  );
+  const shoeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x141518,
+      roughness: 0.42,
+      metalness: 0.15,
+    }),
+  );
+  const badgeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: palette.lanyard,
+      roughness: 0.3,
+      metalness: 0.25,
+      emissive: palette.lanyard,
+      emissiveIntensity: 0.15,
+    }),
+  );
 
   // Legs (hip height = 0.78m)
   const makeLeg = (xOffset: number): THREE.Group => {
     const legPivot = new THREE.Group();
     legPivot.position.set(xOffset, 0.78, 0);
 
-    const legGeo = new THREE.BoxGeometry(0.16, 0.68, 0.17);
+    const legGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.68, 0.17));
     const legMesh = new THREE.Mesh(legGeo, pantsMat);
     legMesh.position.y = -0.34;
     legMesh.castShadow = castShadows;
     legPivot.add(legMesh);
 
-    const shoeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.1, 0.25), shoeMat);
+    const shoeMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.17, 0.1, 0.25)), shoeMat);
     shoeMesh.position.set(0, -0.73, 0.03);
     shoeMesh.castShadow = castShadows;
     legPivot.add(shoeMesh);
@@ -164,22 +195,22 @@ export function createCharacterRig(
   torso.position.set(0, 0.78, 0);
   bodyPivot.add(torso);
 
-  const waistMesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.24), trimMat);
+  const waistMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.12, 0.24)), trimMat);
   waistMesh.position.y = 0.06;
   waistMesh.castShadow = castShadows;
   torso.add(waistMesh);
 
-  const chestMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 0.26), fabricMat);
+  const chestMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.48, 0.26)), fabricMat);
   chestMesh.position.y = 0.34;
   chestMesh.castShadow = castShadows;
   torso.add(chestMesh);
 
   // Collar / Vest detail + ID Badge
-  const collarMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.28), trimMat);
+  const collarMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.1, 0.28)), trimMat);
   collarMesh.position.y = 0.54;
   torso.add(collarMesh);
 
-  const badgeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.02), badgeMat);
+  const badgeMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.11, 0.02)), badgeMat);
   badgeMesh.position.set(0.11, 0.37, 0.14);
   torso.add(badgeMesh);
 
@@ -188,28 +219,28 @@ export function createCharacterRig(
   headPivot.position.set(0, 0.62, 0);
   torso.add(headPivot);
 
-  const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.1, 8), skinMat);
+  const neckMesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.08, 0.1, 8)), skinMat);
   neckMesh.position.y = 0.03;
   headPivot.add(neckMesh);
 
-  const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.28, 0.26), skinMat);
+  const headMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.28, 0.26)), skinMat);
   headMesh.position.y = 0.19;
   headMesh.castShadow = castShadows;
   headPivot.add(headMesh);
 
-  const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.28), hairMat);
+  const hairTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.1, 0.28)), hairMat);
   hairTop.position.set(0, 0.32, -0.01);
   headPivot.add(hairTop);
 
-  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.08), hairMat);
+  const hairBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.2, 0.08)), hairMat);
   hairBack.position.set(0, 0.2, -0.11);
   headPivot.add(hairBack);
 
   // Subtle low-poly brow / eyes for orientation clarity
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.4 });
-  const leftEye = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.02), eyeMat);
+  const eyeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.4 }));
+  const leftEye = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.03, 0.02)), eyeMat);
   leftEye.position.set(-0.06, 0.21, 0.132);
-  const rightEye = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.02), eyeMat);
+  const rightEye = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.03, 0.02)), eyeMat);
   rightEye.position.set(0.06, 0.21, 0.132);
   headPivot.add(leftEye, rightEye);
 
@@ -218,12 +249,12 @@ export function createCharacterRig(
     const armPivot = new THREE.Group();
     armPivot.position.set(xOffset, 0.54, 0);
 
-    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.28, 0.14), fabricMat);
+    const sleeve = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.13, 0.28, 0.14)), fabricMat);
     sleeve.position.y = -0.12;
     sleeve.castShadow = castShadows;
     armPivot.add(sleeve);
 
-    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.24, 0.12), skinMat);
+    const forearm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.24, 0.12)), skinMat);
     forearm.position.y = -0.36;
     forearm.castShadow = castShadows;
     armPivot.add(forearm);
@@ -247,6 +278,19 @@ export function createCharacterRig(
     shadowDisc,
     gaitPhase: 0,
     lastStepHalf: 0,
+    dispose: () => {
+      if (isDisposed) return;
+      isDisposed = true;
+      group.removeFromParent();
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      geometries.length = 0;
+      materials.length = 0;
+    },
+    getTrackedResourceCounts: () => ({
+      geometries: geometries.length,
+      materials: materials.length,
+    }),
   };
 }
 

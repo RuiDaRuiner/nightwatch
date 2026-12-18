@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   CharacterRig,
@@ -30,15 +30,12 @@ const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
 const _currentLook = new THREE.Vector3(-4.2, 0.9, -1.6);
 
-function detectSoftwareWebGL(): boolean {
+function isSoftwareWebGLContext(gl: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
+  if (!gl) return true;
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    const gpu = String(gl.getParameter(param) ?? '');
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
     return true;
@@ -55,30 +52,50 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef(audioEngine);
   audioRef.current = audioEngine;
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
-    const initialSettings = useNightwatchStore.getState().settings;
+    _currentLook.set(-4.2, 0.9, -1.6);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
-    renderer.shadowMap.enabled = !isSoftwareGl && initialSettings.graphics.shadowsEnabled;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const initialSettings = useNightwatchStore.getState().settings;
+    const initState = useNightwatchStore.getState();
+
+    let renderer: THREE.WebGLRenderer | null = null;
+    let scene: THREE.Scene | null = null;
+    let camera: THREE.PerspectiveCamera | null = null;
+    let textures: ReturnType<typeof createProceduralOfficeTextures> | null = null;
+    let officeScene: ReturnType<typeof buildOfficeScene> | null = null;
+    let lightingRig: ReturnType<typeof createOfficeLightingRig> | null = null;
+    let playerRig: CharacterRig | null = null;
+    const npcRigs = new Map<string, CharacterRig>();
+    const npcLiveState = new Map<string, { pos: Vec2; facing: number }>();
+    let isSoftwareGl = false;
+    let contextLost = false;
+
+    const disposeSceneResources = () => {
+      playerRig?.dispose();
+      playerRig = null;
+      npcRigs.forEach((rig) => rig.dispose());
+      npcRigs.clear();
+      officeScene?.dispose();
+      officeScene = null;
+      lightingRig?.dispose();
+      lightingRig = null;
+      textures?.dispose();
+      textures = null;
+    };
 
     const applyRendererScale = () => {
+      if (!renderer || !camera) return;
       const w = Math.max(320, container.clientWidth || window.innerWidth);
       const h = Math.max(240, container.clientHeight || window.innerHeight);
       const s = useNightwatchStore.getState().settings.graphics;
       const baseDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-      const retroFactor = s.retroPixelation && !isSoftwareGl ? Math.min(s.renderScale, 0.75) : s.renderScale;
+      const retroFactor =
+        s.retroPixelation && !isSoftwareGl ? Math.min(s.renderScale, 0.75) : s.renderScale;
       renderer.setPixelRatio(isSoftwareGl ? 1 : baseDpr * retroFactor);
       renderer.setSize(w, h, false);
       renderer.domElement.style.width = '100%';
@@ -89,54 +106,85 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
       camera.updateProjectionMatrix();
     };
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 80);
-    camera.position.set(-3.2, 7.8, 7.8);
-    camera.lookAt(_currentLook);
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !initialSettings.graphics.retroPixelation,
+        powerPreference: 'default',
+        failIfMajorPerformanceCaveat: false,
+      });
 
-    applyRendererScale();
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
+      const gl = renderer.getContext();
+      isSoftwareGl = isSoftwareWebGLContext(gl);
 
-    const textures = createProceduralOfficeTextures(renderer);
-    const officeScene = buildOfficeScene(textures, !isSoftwareGl && initialSettings.graphics.shadowsEnabled);
-    scene.add(officeScene.root);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.1;
+      renderer.shadowMap.enabled = !isSoftwareGl && initialSettings.graphics.shadowsEnabled;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    const lightingRig = createOfficeLightingRig(
-      scene,
-      renderer,
-      !isSoftwareGl && initialSettings.graphics.shadowsEnabled,
-      officeScene.ceilingPanels,
-    );
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 80);
+      camera.position.set(-3.2, 7.8, 7.8);
+      camera.lookAt(_currentLook);
 
-    const playerRig = createCharacterRig(
-      PLAYER_PALETTE,
-      textures.contactShadowTexture,
-      !isSoftwareGl,
-    );
-    scene.add(playerRig.group);
+      applyRendererScale();
+      container.innerHTML = '';
+      container.appendChild(renderer.domElement);
 
-    // Multi-NPC character rigs + smooth interpolation state
-    const initState = useNightwatchStore.getState();
-    const npcRigs = new Map<string, CharacterRig>();
-    const npcLiveState = new Map<string, { pos: Vec2; facing: number }>();
+      textures = createProceduralOfficeTextures(renderer);
+      officeScene = buildOfficeScene(
+        textures,
+        !isSoftwareGl && initialSettings.graphics.shadowsEnabled,
+      );
+      scene.add(officeScene.root);
 
-    for (const npc of initState.npcs) {
-      const rig = createCharacterRig(
-        NPC_PALETTES[npc.paletteKey],
+      lightingRig = createOfficeLightingRig(
+        scene,
+        renderer,
+        !isSoftwareGl && initialSettings.graphics.shadowsEnabled,
+        officeScene.ceilingPanels,
+      );
+
+      playerRig = createCharacterRig(
+        PLAYER_PALETTE,
         textures.contactShadowTexture,
         !isSoftwareGl,
       );
-      rig.group.position.set(npc.position.x, 0, npc.position.z);
-      rig.group.rotation.y = npc.facing;
-      rig.group.visible = npc.onDuty && npc.activity !== 'off_duty';
-      scene.add(rig.group);
-      npcRigs.set(npc.id, rig);
-      npcLiveState.set(npc.id, { pos: { ...npc.position }, facing: npc.facing });
-    }
+      scene.add(playerRig.group);
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
+      for (const npc of initState.npcs) {
+        const rig = createCharacterRig(
+          NPC_PALETTES[npc.paletteKey],
+          textures.contactShadowTexture,
+          !isSoftwareGl,
+        );
+        rig.group.position.set(npc.position.x, 0, npc.position.z);
+        rig.group.rotation.y = npc.facing;
+        rig.group.visible = npc.onDuty && npc.activity !== 'off_duty';
+        scene.add(rig.group);
+        npcRigs.set(npc.id, rig);
+        npcLiveState.set(npc.id, { pos: { ...npc.position }, facing: npc.facing });
+      }
+
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+      setWebglUnavailable(false);
+    } catch {
+      // Fallback safely to 2D/SOC mode if WebGL context is unavailable or blocked
+      disposeSceneResources();
+      if (renderer) {
+        try {
+          renderer.dispose();
+        } catch {
+          // Ignore disposal errors on failed renderer
+        }
+      }
+      renderer = null;
+      scene = null;
+      camera = null;
+      container.innerHTML = '';
+      setWebglUnavailable(true);
     }
 
     // Local mutable motion state for zero-latency 60Hz kinematics
@@ -149,14 +197,20 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
     let lastAutosaveTimer = 0;
     let lastScaleKey = '';
 
-    playerRig.group.position.set(livePlayerPos.x, 0, livePlayerPos.z);
-    playerRig.group.rotation.y = livePlayerFacing;
+    if (playerRig) {
+      playerRig.group.position.set(livePlayerPos.x, 0, livePlayerPos.z);
+      playerRig.group.rotation.y = livePlayerFacing;
+    }
 
     // Input tracking on window
     const keysDown = new Set<string>();
 
     const clearInputs = () => {
       keysDown.clear();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) clearInputs();
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -241,17 +295,37 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
       keysDown.delete(e.code);
     };
 
+    let frameId = 0;
+    let pollTimerId = 0;
+    let disposed = false;
+    let lastFrameMs = performance.now();
+    let elapsedTime = 0;
+
     const handleContextLost = (e: Event) => {
       e.preventDefault();
+      contextLost = true;
+      clearTimeout(pollTimerId);
+    };
+
+    const handleContextRestored = () => {
+      contextLost = false;
+      lastScaleKey = '';
+      if (renderer) {
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+      }
+      applyRendererScale();
     };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', clearInputs);
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) clearInputs();
-    });
-    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (renderer) {
+      renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+    }
 
     const resizeObserver = new ResizeObserver(() => {
       applyRendererScale();
@@ -261,26 +335,35 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
     let lastObservedSeed = initState.seed;
     let lastObservedSeated = initState.player.seatedAtId;
 
-    let frameId = 0;
-    let disposed = false;
-    let lastFrameMs = performance.now();
-    let elapsedTime = 0;
-
     const afterDraw = (cb: () => void) => {
+      clearTimeout(pollTimerId);
+      if (disposed) return;
+      if (!renderer || contextLost) {
+        pollTimerId = window.setTimeout(cb, 80);
+        return;
+      }
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
       gl.flush();
       const poll = () => {
-        if (disposed) return;
+        if (disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        if (contextLost) {
+          if (sync) gl.deleteSync(sync);
+          pollTimerId = window.setTimeout(cb, 80);
+          return;
+        }
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          pollTimerId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          pollTimerId = window.setTimeout(cb, 80);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      pollTimerId = window.setTimeout(poll, 5);
     };
 
     const tick = () => {
@@ -299,20 +382,21 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
       const dt = Math.min(rawDt, isSoftwareGl ? 0.16 : 0.05);
       elapsedTime += dt;
 
-      const scaleKey = `${store.settings.graphics.renderScale}-${store.settings.graphics.retroPixelation}-${store.settings.graphics.shadowsEnabled}`;
-      if (scaleKey !== lastScaleKey) {
-        lastScaleKey = scaleKey;
-        renderer.shadowMap.enabled = !isSoftwareGl && store.settings.graphics.shadowsEnabled;
-        applyRendererScale();
+      if (renderer) {
+        const scaleKey = `${store.settings.graphics.renderScale}-${store.settings.graphics.retroPixelation}-${store.settings.graphics.shadowsEnabled}`;
+        if (scaleKey !== lastScaleKey) {
+          lastScaleKey = scaleKey;
+          const enableShadows = !isSoftwareGl && store.settings.graphics.shadowsEnabled;
+          renderer.shadowMap.enabled = enableShadows;
+          lightingRig?.setShadowsEnabled(enableShadows);
+          applyRendererScale();
+        }
       }
 
       if (
         store.seed !== lastObservedSeed ||
         store.player.seatedAtId !== lastObservedSeated
       ) {
-        if (store.seed !== lastObservedSeed) {
-          audioRef.current.restoreMood(store.audioSnapshot.mood);
-        }
         lastObservedSeed = store.seed;
         lastObservedSeated = store.player.seatedAtId;
         livePlayerPos.x = store.player.position.x;
@@ -399,24 +483,30 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         playerAnim = 'typing';
       }
 
-      playerRig.group.position.set(livePlayerPos.x, 0, livePlayerPos.z);
-      playerRig.group.rotation.y = livePlayerFacing;
-      const stepped = updateCharacterRigAnimation(
-        playerRig,
-        playerAnim,
-        dt,
-        distMoved,
-        elapsedTime,
-        freshStore.player.needs.energy,
-      );
-      if (stepped && freshStore.phase === 'playing') {
-        audioRef.current.play('footstep');
+      if (playerRig) {
+        playerRig.group.position.set(livePlayerPos.x, 0, livePlayerPos.z);
+        playerRig.group.rotation.y = livePlayerFacing;
+        const stepped = updateCharacterRigAnimation(
+          playerRig,
+          playerAnim,
+          dt,
+          distMoved,
+          elapsedTime,
+          freshStore.player.needs.energy,
+        );
+        if (stepped && freshStore.phase === 'playing') {
+          audioRef.current.play('footstep');
+        }
       }
 
       // Smoothly update all NPC rigs
       let typingStaffCount = 0;
       const npcAlpha = 1 - Math.exp(-12 * dt);
       freshStore.npcs.forEach((npcTarget, idx) => {
+        if (npcTarget.onDuty && npcTarget.activity !== 'off_duty' && npcTarget.animState === 'typing') {
+          typingStaffCount++;
+        }
+
         const rig = npcRigs.get(npcTarget.id);
         const live = npcLiveState.get(npcTarget.id);
         if (!rig || !live) return;
@@ -435,8 +525,6 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
           live.facing = npcTarget.facing;
         }
         rig.group.visible = true;
-
-        if (npcTarget.animState === 'typing') typingStaffCount++;
 
         const prevX = live.pos.x;
         const prevZ = live.pos.z;
@@ -457,100 +545,116 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         );
       });
 
-      // Highlight ring on nearest interactable
-      const prompt = freshStore.activePrompt;
-      if (prompt?.objectDef && freshStore.playMode === 'office' && freshStore.phase === 'playing') {
-        officeScene.highlightRing.visible = true;
-        officeScene.highlightRing.position.set(
-          prompt.objectDef.position.x,
-          0.03,
-          prompt.objectDef.position.z,
-        );
-        const s = 1 + Math.sin(elapsedTime * 3.5) * 0.05;
-        officeScene.highlightRing.scale.set(s, s, 1);
-      } else {
-        officeScene.highlightRing.visible = false;
-      }
-
-      // Weather-driven exterior rain particles
       const rainStrength = freshStore.weather.intensity;
-      if (officeScene.rainPoints) {
-        officeScene.rainPoints.visible = rainStrength > 0.25;
-        officeScene.rainMat.opacity = Math.min(0.85, rainStrength * 0.72);
-        if (rainStrength > 0.25) {
-          const posAttr = officeScene.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-          const arr = posAttr.array as Float32Array;
-          const fallSpeed = 5.5 + rainStrength * 6.5;
-          const windX = freshStore.weather.windStrength * 1.8;
-          for (let i = 0; i < arr.length; i += 3) {
-            arr[i] += dt * windX;
-            arr[i + 1] -= dt * fallSpeed;
-            if (arr[i] > 16) arr[i] = -16;
-            if (arr[i + 1] < 0) arr[i + 1] = 5.0;
+      const reducedMotion = freshStore.settings.graphics.reducedMotion;
+      const cameraShake = freshStore.settings.graphics.cameraShake && !reducedMotion;
+
+      if (officeScene && lightingRig && camera && renderer) {
+        // Highlight ring on nearest interactable
+        const prompt = freshStore.activePrompt;
+        if (prompt?.objectDef && freshStore.playMode === 'office' && freshStore.phase === 'playing') {
+          officeScene.highlightRing.visible = true;
+          officeScene.highlightRing.position.set(
+            prompt.objectDef.position.x,
+            0.03,
+            prompt.objectDef.position.z,
+          );
+          const s = reducedMotion ? 1 : 1 + Math.sin(elapsedTime * 3.5) * 0.05;
+          officeScene.highlightRing.scale.set(s, s, 1);
+        } else {
+          officeScene.highlightRing.visible = false;
+        }
+
+        // Weather-driven exterior rain particles (static atmospheric mist if reducedMotion)
+        if (officeScene.rainPoints) {
+          officeScene.rainPoints.visible = rainStrength > 0.25;
+          officeScene.rainMat.opacity = Math.min(0.85, rainStrength * (reducedMotion ? 0.45 : 0.72));
+          if (rainStrength > 0.25 && !reducedMotion) {
+            const posAttr = officeScene.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+            const arr = posAttr.array as Float32Array;
+            const fallSpeed = 5.5 + rainStrength * 6.5;
+            const windX = freshStore.weather.windStrength * 1.8;
+            for (let i = 0; i < arr.length; i += 3) {
+              arr[i] += dt * windX;
+              arr[i + 1] -= dt * fallSpeed;
+              if (arr[i] > 16) arr[i] = -16;
+              if (arr[i + 1] < 0) arr[i + 1] = 5.0;
+            }
+            posAttr.needsUpdate = true;
           }
-          posAttr.needsUpdate = true;
         }
+
+        // Update dynamic Day/Night & weather lighting
+        lightingRig.updateForTimeOfDay(
+          freshStore.clock.minuteOfDay,
+          elapsedTime,
+          reducedMotion,
+          freshStore.weather,
+          officeScene.skylineMat,
+        );
+
+        // Camera Choreography (Title Flyover vs Elevated 3/4 Zones vs Workstation Close-Up)
+        const camDamp = reducedMotion ? 1 : 1 - Math.exp(-5.5 * dt);
+
+        if (freshStore.phase === 'title') {
+          const orbitT = reducedMotion ? 0.35 : elapsedTime * 0.16;
+          _camTargetPos.set(-3.2 + Math.sin(orbitT) * 1.4, 6.2, 5.8 + Math.cos(orbitT) * 0.9);
+          _camTargetLook.set(-3.8, 1.0, -2.5);
+        } else if (freshStore.playMode === 'soc') {
+          _camTargetPos.set(-5.6, 1.95, -2.1);
+          _camTargetLook.set(-5.6, 1.05, -4.15);
+        } else {
+          const currentRoom = getRoomForPosition(livePlayerPos);
+          const zone = getCameraZone(currentRoom);
+          const followX = (livePlayerPos.x - zone.lookAt.x) * zone.followFactor;
+          const followZ = (livePlayerPos.z - zone.lookAt.z) * zone.followFactor;
+
+          // Subtle walking gait sway & distant thunderstorm micro-impulse when cameraShake is enabled
+          let shakeX = 0;
+          let shakeY = 0;
+          if (cameraShake && freshStore.phase === 'playing') {
+            if ((playerAnim === 'walk' || playerAnim === 'brisk_walk') && playerRig) {
+              const amp = playerAnim === 'brisk_walk' ? 0.028 : 0.016;
+              shakeY = Math.abs(Math.sin(playerRig.gaitPhase)) * amp;
+              shakeX = Math.cos(playerRig.gaitPhase) * (amp * 0.55);
+            }
+            if (freshStore.weather.condition === 'Thunderstorm') {
+              const stormCycle = elapsedTime % 23;
+              if (stormCycle > 22.15 && stormCycle < 22.55) {
+                shakeX += Math.sin(elapsedTime * 54) * 0.024;
+                shakeY += Math.cos(elapsedTime * 48) * 0.018;
+              }
+            }
+          }
+
+          _camTargetPos.set(
+            zone.cameraPosition.x + followX + shakeX,
+            zone.cameraPosition.y + shakeY,
+            zone.cameraPosition.z + followZ * 0.65,
+          );
+          _camTargetLook.set(
+            zone.lookAt.x + followX * 0.85,
+            zone.lookAt.y + shakeY * 0.35,
+            zone.lookAt.z + followZ * 0.85,
+          );
+        }
+
+        camera.position.lerp(_camTargetPos, camDamp);
+        _currentLook.lerp(_camTargetLook, camDamp);
+        camera.lookAt(_currentLook);
       }
 
-      // Update dynamic Day/Night, weather, and event lighting
-      const eff = freshStore.events.activeEffects;
-      const totMin = freshStore.clock.totalMinutes;
-      lightingRig.updateForTimeOfDay(
-        freshStore.clock.minuteOfDay,
-        elapsedTime,
-        freshStore.settings.graphics.reducedMotion,
-        freshStore.weather,
-        officeScene.skylineMat,
-        {
-          powerOutage: eff.powerOutageUntilMin > totMin,
-          emergencyLighting: eff.emergencyLightingUntilMin > totMin,
-        },
-      );
-
-      // Update Adaptive Audio Director & Event Audio Cues
+      // Update layered procedural audio ambience
+      const currentRoomNow = getRoomForPosition(livePlayerPos);
       if (freshStore.phase === 'playing') {
-        audioRef.current.updateAdaptiveState(
+        audioRef.current.updateAmbience(
           dt,
-          freshStore.audioSnapshot,
+          rainStrength,
           typingStaffCount,
-          freshStore.weather.condition,
-        );
-        if (freshStore.pendingAudioCue) {
-          audioRef.current.playEventCue(freshStore.pendingAudioCue);
-          freshStore.consumePendingAudioCue();
-        }
-      }
-
-      // Camera Choreography (Title Flyover vs Elevated 3/4 Zones vs Workstation Close-Up)
-      const camDamp = freshStore.settings.graphics.reducedMotion ? 1 : 1 - Math.exp(-5.5 * dt);
-
-      if (freshStore.phase === 'title') {
-        const orbitT = elapsedTime * 0.16;
-        _camTargetPos.set(-3.2 + Math.sin(orbitT) * 1.4, 6.2, 5.8 + Math.cos(orbitT) * 0.9);
-        _camTargetLook.set(-3.8, 1.0, -2.5);
-      } else if (freshStore.playMode === 'soc') {
-        _camTargetPos.set(-5.6, 1.95, -2.1);
-        _camTargetLook.set(-5.6, 1.05, -4.15);
-      } else {
-        const currentRoom = getRoomForPosition(livePlayerPos);
-        const zone = getCameraZone(currentRoom);
-        const followX = (livePlayerPos.x - zone.lookAt.x) * zone.followFactor;
-        const followZ = (livePlayerPos.z - zone.lookAt.z) * zone.followFactor;
-        _camTargetPos.set(
-          zone.cameraPosition.x + followX,
-          zone.cameraPosition.y,
-          zone.cameraPosition.z + followZ * 0.65,
-        );
-        _camTargetLook.set(
-          zone.lookAt.x + followX * 0.85,
-          zone.lookAt.y,
-          zone.lookAt.z + followZ * 0.85,
+          freshStore.weather.windStrength,
+          currentRoomNow === 'server_room',
         );
       }
-
-      camera.position.lerp(_camTargetPos, camDamp);
-      _currentLook.lerp(_camTargetLook, camDamp);
-      camera.lookAt(_currentLook);
 
       // Sync player coords to Zustand at ~8Hz or immediately on room change
       lastSyncTimer += dt;
@@ -573,16 +677,18 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
         void freshStore.autosaveNow();
       }
 
-      renderer.render(scene, camera);
+      if (renderer && scene && camera && !contextLost) {
+        renderer.render(scene, camera);
+      }
 
-      if (isSoftwareGl) {
+      if (renderer && isSoftwareGl) {
         afterDraw(tick);
       } else {
         frameId = requestAnimationFrame(tick);
       }
     };
 
-    if (isSoftwareGl) {
+    if (renderer && scene && camera && isSoftwareGl) {
       renderer.render(scene, camera);
       afterDraw(tick);
     } else {
@@ -592,24 +698,38 @@ export function OfficeViewport({ audioEngine }: OfficeViewportProps) {
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      clearTimeout(pollTimerId);
       resizeObserver.disconnect();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', clearInputs);
-      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
-      officeScene.dispose();
-      lightingRig.dispose();
-      textures.dispose();
-      renderer.dispose();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (renderer) {
+        renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+        renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      }
+      disposeSceneResources();
+      if (renderer) {
+        renderer.dispose();
+        renderer = null;
+      }
+      container.innerHTML = '';
     };
   }, []);
 
   return (
     <div
-      ref={mountRef}
       data-testid="office-viewport"
       className="fixed inset-0 w-full h-full bg-[#060910]"
-    />
+    >
+      <div ref={mountRef} className="w-full h-full" />
+      {webglUnavailable && (
+        <div className="pointer-events-none fixed inset-0 flex items-end justify-center p-4">
+          <div className="rounded border border-amber-500/30 bg-[#0b1019]/90 px-3 py-1.5 font-mono text-[11px] text-amber-200/90">
+            3D WebGL viewport unavailable in this browser context — SOC simulation &amp; Workstation remain active.
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

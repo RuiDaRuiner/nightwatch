@@ -12,7 +12,12 @@ import {
 import { getCameraZone } from '../game/content/officeLayout';
 import { getNeedWarnings } from '../game/needs/needs';
 import { useNightwatchStore } from '../game/store';
-import { formatCalendarDate, formatClockTime, getShiftType } from '../game/time/clock';
+import {
+  formatCalendarDate,
+  formatClockTime,
+  getShiftType,
+  hasReachedShiftEnd,
+} from '../game/time/clock';
 import { formatWeatherLabel } from '../game/weather/weatherSimulation';
 import { OfficeAudioEngine } from '../game/audio/audioEngine';
 
@@ -24,10 +29,12 @@ function NeedBar({
   label,
   value,
   inverted = false,
+  reducedMotion = false,
 }: {
   label: string;
   value: number;
   inverted?: boolean;
+  reducedMotion?: boolean;
 }) {
   const rounded = Math.round(value);
   const isCritical = inverted ? rounded >= 75 : rounded <= 25;
@@ -44,7 +51,7 @@ function NeedBar({
       <span className="w-16 text-slate-300 shrink-0">{label}</span>
       <div className="h-1.5 w-24 overflow-hidden rounded-sm bg-slate-800">
         <div
-          className={`h-full transition-all duration-300 ${barColor}`}
+          className={`h-full ${reducedMotion ? '' : 'transition-all duration-300'} ${barColor}`}
           style={{ width: `${Math.max(4, Math.min(100, rounded))}%` }}
         />
       </div>
@@ -81,6 +88,12 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
 
   const roomLabel = getCameraZone(player.currentRoom).label;
   const shift = getShiftType(clock.minuteOfDay);
+  const shiftIndex = Math.max(1, career.currentShiftIndex || 1);
+  const shiftEndDue = hasReachedShiftEnd(
+    clock,
+    career.currentShiftStartDay || 1,
+    career.currentShiftStartTotalMinutes || 0,
+  );
   const weatherLabel = formatWeatherLabel(weather.condition, clock.minuteOfDay);
   const onDutyCount = npcs.filter((n) => n.onDuty && n.activity !== 'off_duty').length;
   const unreadMessagesCount = career.messages.filter((m) => !m.read).length;
@@ -107,7 +120,7 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
               {formatClockTime(clock.minuteOfDay)}
             </span>
             <span className="text-xs font-medium text-slate-300">
-              {formatCalendarDate(clock.day)} · {shift} Shift
+              {formatCalendarDate(clock.day)} · Shift #{shiftIndex} ({shift})
             </span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -118,6 +131,14 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
             </span>
             <span aria-hidden="true">·</span>
             <span>{onDutyCount} Colleagues On Floor</span>
+            {shiftEndDue && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-amber-300">
+                  Handover Due (06:00+)
+                </span>
+              </>
+            )}
             {unreadMessagesCount > 0 && (
               <>
                 <span aria-hidden="true">·</span>
@@ -373,18 +394,18 @@ export function OfficeHud({ audioEngine }: OfficeHudProps) {
 
       {/* Bottom Row: Left Needs Panel + Center Interaction Prompt */}
       <div className="flex items-end justify-between gap-4">
-        <div className="pointer-events-auto rounded border border-slate-700/80 bg-[#0b1018]/92 px-3.5 py-2.5 shadow-lg">
+        <div className={`pointer-events-auto rounded border px-3.5 py-2.5 shadow-lg ${panelSurface}`}>
           <div className="mb-1.5 flex items-center justify-between gap-3 text-xs font-medium text-slate-200">
             <span>{player.name}</span>
             <span className="text-[11px] text-slate-400">{player.roleTitle}</span>
           </div>
           <div className="space-y-1">
-            <NeedBar label="Energy" value={player.needs.energy} />
-            <NeedBar label="Focus" value={player.needs.focus} />
-            <NeedBar label="Thirst" value={player.needs.thirst} inverted />
-            <NeedBar label="Hunger" value={player.needs.hunger} inverted />
-            <NeedBar label="Bladder" value={player.needs.bladder} inverted />
-            <NeedBar label="Stress" value={player.needs.stress} inverted />
+            <NeedBar label="Energy" value={player.needs.energy} reducedMotion={settings.graphics.reducedMotion} />
+            <NeedBar label="Focus" value={player.needs.focus} reducedMotion={settings.graphics.reducedMotion} />
+            <NeedBar label="Thirst" value={player.needs.thirst} inverted reducedMotion={settings.graphics.reducedMotion} />
+            <NeedBar label="Hunger" value={player.needs.hunger} inverted reducedMotion={settings.graphics.reducedMotion} />
+            <NeedBar label="Bladder" value={player.needs.bladder} inverted reducedMotion={settings.graphics.reducedMotion} />
+            <NeedBar label="Stress" value={player.needs.stress} inverted reducedMotion={settings.graphics.reducedMotion} />
           </div>
           {warnings.length > 0 && (
             <p className="mt-2 text-[11px] text-amber-300">{warnings[0]}</p>

@@ -98,7 +98,7 @@ export function SocCompanyTab() {
               </span>
               <span>
                 {nextExpansion
-                  ? `Next Expansion: Day ${nextExpansion.minShiftDay} (${nextExpansion.title})`
+                  ? `Next Expansion: Shift #${nextExpansion.minShiftDay} (${nextExpansion.title})`
                   : 'All Scheduled Expansions Onboarded'}
               </span>
             </div>

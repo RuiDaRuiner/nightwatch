@@ -12,6 +12,7 @@ import {
 import { getAvailableBudgetK } from '../../game/operations/operationsSimulation';
 import { ProjectStatus } from '../../game/operations/types';
 import { useNightwatchStore } from '../../game/store';
+import { formatCalendarDate } from '../../game/time/clock';
 
 function projectStatusBadgeClass(status: ProjectStatus): string {
   switch (status) {
@@ -28,6 +29,7 @@ function projectStatusBadgeClass(status: ProjectStatus): string {
 
 export function SocProjectsTab() {
   const operations = useNightwatchStore((s) => s.operations);
+  const career = useNightwatchStore((s) => s.career);
   const npcs = useNightwatchStore((s) => s.npcs);
   const clock = useNightwatchStore((s) => s.clock);
   const activateProject = useNightwatchStore((s) => s.activateProject);
@@ -306,7 +308,9 @@ export function SocProjectsTab() {
               Enterprise Growth &amp; Organizational Changes
             </h2>
           </div>
-          <span className="font-mono-tabular text-xs text-slate-400">Current Shift Day {clock.day}</span>
+          <span className="font-mono-tabular text-xs text-slate-400">
+            Active Shift #{career.currentShiftIndex} · {formatCalendarDate(clock.day)}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -328,7 +332,7 @@ export function SocProjectsTab() {
                       : 'border-slate-700 bg-slate-900 text-slate-400'
                   }`}
                 >
-                  {exp.triggered ? 'Active in Production' : `Scheduled Day ${exp.minShiftDay}`}
+                  {exp.triggered ? 'Active in Production' : `Scheduled Shift #${exp.minShiftDay}`}
                 </span>
               </div>
               <p className="text-slate-400 leading-relaxed">{exp.description}</p>

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { X, Download, Upload, Trash2, BookOpen, Archive, ScrollText } from 'lucide-react';
 import {
-  NIGHT_ATMOSPHERE_EVENTS,
   NPC_STORY_BEATS,
 } from '../game/atmosphere/atmosphereSimulation';
 import { OfficeAudioEngine } from '../game/audio/audioEngine';
@@ -229,7 +228,7 @@ export function SettingsModal({ audioEngine }: ModalProps) {
             </label>
 
             <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-slate-300">Reduced Motion & Flicker</span>
+              <span className="text-slate-300">Reduced Motion &amp; Flicker</span>
               <input
                 type="checkbox"
                 checked={settings.graphics.reducedMotion}
@@ -240,6 +239,22 @@ export function SettingsModal({ audioEngine }: ModalProps) {
                   }))
                 }
                 className="h-4 w-4 accent-amber-500"
+              />
+            </label>
+
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">Camera Motion &amp; Head-Bob</span>
+              <input
+                type="checkbox"
+                checked={settings.graphics.cameraShake}
+                disabled={settings.graphics.reducedMotion}
+                onChange={(e) =>
+                  updateSettings((p) => ({
+                    ...p,
+                    graphics: { ...p.graphics, cameraShake: e.target.checked },
+                  }))
+                }
+                className="h-4 w-4 accent-amber-500 disabled:opacity-50"
               />
             </label>
           </div>
@@ -930,7 +945,7 @@ export function ArchiveModal() {
           {/* Night Atmosphere Event Log */}
           <div className="rounded border border-slate-800 bg-[#090e15] p-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-              Overnight Atmosphere Log ({atmosphere.eventLog.length}/{NIGHT_ATMOSPHERE_EVENTS.length})
+              Overnight Atmosphere Log ({atmosphere.eventLog.length} logged)
             </h3>
             <div className="mt-2.5 space-y-2 max-h-56 overflow-y-auto pr-1">
               {atmosphere.eventLog.length === 0 ? (

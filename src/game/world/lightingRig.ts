@@ -17,6 +17,7 @@ export interface LightingRig {
     skylineMat?: THREE.MeshBasicMaterial,
     envEffects?: LightingEnvEffects,
   ) => void;
+  setShadowsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -66,17 +67,15 @@ export function createOfficeLightingRig(
   const keyLight = new THREE.DirectionalLight(0x6b8cc2, 0.75);
   keyLight.position.set(-4, 11, -10);
   keyLight.castShadow = shadowsEnabled;
-  if (shadowsEnabled) {
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 36;
-    keyLight.shadow.camera.left = -18;
-    keyLight.shadow.camera.right = 18;
-    keyLight.shadow.camera.top = 14;
-    keyLight.shadow.camera.bottom = -14;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
-  }
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.camera.near = 1;
+  keyLight.shadow.camera.far = 36;
+  keyLight.shadow.camera.left = -18;
+  keyLight.shadow.camera.right = 18;
+  keyLight.shadow.camera.top = 14;
+  keyLight.shadow.camera.bottom = -14;
+  keyLight.shadow.bias = -0.0005;
+  keyLight.shadow.normalBias = 0.02;
   scene.add(keyLight);
 
   // Localized pools of office lighting
@@ -217,7 +216,11 @@ export function createOfficeLightingRig(
 
   return {
     updateForTimeOfDay,
+    setShadowsEnabled: (enabled: boolean) => {
+      keyLight.castShadow = enabled;
+    },
     dispose: () => {
+      scene.environment = null;
       envTex.dispose();
     },
   };

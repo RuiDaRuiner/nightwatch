@@ -134,6 +134,8 @@ export interface NpcState {
   trust: number;
   lastRemark: string;
   paletteKey: 'marcus' | 'elena' | 'devon' | 'priya';
+  relationshipTier?: 'acquaintance' | 'teammate' | 'confidant' | 'close';
+  romanceOptIn?: 'none' | 'open' | 'declined';
 }
 
 export interface AABBCollider {
@@ -215,12 +217,7 @@ export interface AudioSettings {
   muted: boolean;
   masterVolume: number;
   ambienceVolume: number;
-  musicVolume: number;
   sfxVolume: number;
-  adaptiveAudioEnabled: boolean;
-  environmentalAudioEnabled: boolean;
-  paranormalEventsEnabled: boolean;
-  horrorIntensity: number;
 }
 
 export interface GameSettings {
@@ -231,6 +228,42 @@ export interface GameSettings {
   uiTextScale: 'normal' | 'large';
   ambientAudioCaptions: boolean;
 }
+
+export interface RetentionLimits {
+  maxTelemetryEvents: number;
+  maxClosedAlerts: number;
+  maxClosedIncidents: number;
+  maxPastCompletedCalendarEntries: number;
+  maxHandovers: number;
+  maxConsequenceLog: number;
+  maxReviews: number;
+  maxMessages: number;
+  shiftScenarioKeyWindow: number;
+  maxAtmosphereEventLog: number;
+  maxAtmosphereTriggeredIds: number;
+  maxAuthLog: number;
+  maxChatMessages: number;
+  maxVirtualFiles: number;
+  maxTickets: number;
+}
+
+export const DEFAULT_RETENTION_LIMITS: RetentionLimits = {
+  maxTelemetryEvents: 180,
+  maxClosedAlerts: 60,
+  maxClosedIncidents: 40,
+  maxPastCompletedCalendarEntries: 24,
+  maxHandovers: 30,
+  maxConsequenceLog: 60,
+  maxReviews: 30,
+  maxMessages: 40,
+  shiftScenarioKeyWindow: 3,
+  maxAtmosphereEventLog: 30,
+  maxAtmosphereTriggeredIds: 80,
+  maxAuthLog: 50,
+  maxChatMessages: 60,
+  maxVirtualFiles: 45,
+  maxTickets: 35,
+};
 
 export interface SaveSlotMetadata {
   slotId: string;
@@ -244,10 +277,9 @@ export interface SaveSlotMetadata {
 }
 
 import type { AtmosphereState } from './atmosphere/types';
-import type { AudioMoodState } from './audio/audioDirector';
 import type { CareerState } from './career/types';
+import type { DesktopState } from './desktop/types';
 import type { EndgameState } from './endgame/types';
-import type { EventDirectorState } from './events/types';
 import type { OperationsState } from './operations/types';
 import type { SocState } from './soc/types';
 import type { SpecializationsState } from './specializations/types';
@@ -403,12 +435,11 @@ export interface SaveGameV10 {
   npcs: NpcState[];
   soc: SocState;
   career: CareerState;
+  desktop: DesktopState;
   operations: OperationsState;
   specializations: SpecializationsState;
   endgame: EndgameState;
   atmosphere: AtmosphereState;
-  events: EventDirectorState;
-  audioMood: AudioMoodState;
   settings: GameSettings;
 }
 

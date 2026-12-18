@@ -48,3 +48,23 @@
 html.ui-text-large {
   font-size: 18px;
 }
+
+html.ui-reduced-motion *,
+html.ui-reduced-motion *::before,
+html.ui-reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+html.ui-high-contrast .border-slate-700,
+html.ui-high-contrast .border-slate-700\/80,
+html.ui-high-contrast .border-slate-800 {
+  border-color: rgba(251, 191, 36, 0.72) !important;
+}
+
+html.ui-high-contrast .text-slate-400 {
+  color: #cbd5e1 !important;
+}
+

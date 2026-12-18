@@ -513,6 +513,8 @@ export function stepOperationsSimulation(
   day: number,
   timestamp: string,
   shiftCompletedTick = false,
+  shiftIndex?: number,
+  isOffShiftCatchUp = false,
 ): {
   ops: OperationsState;
   soc: SocState;
@@ -525,21 +527,51 @@ export function stepOperationsSimulation(
     return { ops, soc, career, notifications };
   }
 
+  const effectiveShiftIndex = shiftIndex ?? day;
+  const thirtyMinTicks = Math.max(
+    0,
+    Math.floor(totalSimMinutes / 30) - Math.floor(ops.lastOpsTickMinute / 30),
+  );
+  const sixtyMinTicks = Math.max(
+    0,
+    Math.floor(totalSimMinutes / 60) - Math.floor(ops.lastOpsTickMinute / 60),
+  );
+
   let nextSoc = soc;
   let nextCareer = career;
 
-  // 1. Advance delegated alerts for team members
+  // 1. Advance delegated alerts and passive off-duty recovery for team members
   const teamProfiles = ops.teamProfiles.map((tp) => {
     const npc = npcs.find((n) => n.id === tp.npcId);
+    const isOffDuty = Boolean(npc && (!npc.onDuty || npc.activity === 'off_duty'));
+
     if (!tp.assignedAlertId) {
-      return shiftCompletedTick
-        ? {
+      if (shiftCompletedTick) {
+        return {
+          ...tp,
+          workload: clamp100(tp.workload - 12),
+          morale: clamp100(tp.morale + 4),
+          mentoredToday: false,
+        };
+      }
+      if (isOffDuty && thirtyMinTicks > 0) {
+        const nextWorkload =
+          tp.workload > 15
+            ? Math.max(15, tp.workload - thirtyMinTicks * 2)
+            : tp.workload;
+        const nextMorale =
+          tp.morale < 85 && sixtyMinTicks > 0
+            ? Math.min(85, tp.morale + sixtyMinTicks)
+            : tp.morale;
+        if (nextWorkload !== tp.workload || nextMorale !== tp.morale) {
+          return {
             ...tp,
-            workload: clamp100(tp.workload - 18),
-            morale: clamp100(tp.morale + 5),
-            mentoredToday: false,
-          }
-        : tp;
+            workload: nextWorkload,
+            morale: nextMorale,
+          };
+        }
+      }
+      return tp;
     }
 
     const alert = nextSoc.alerts.find((a) => a.id === tp.assignedAlertId);
@@ -604,15 +636,16 @@ export function stepOperationsSimulation(
     };
   });
 
-  // 2. Advance active security projects
+  // 2. Advance active security projects (shift-based pacing; skip daytime off-shift catch-up double counting)
   const projects = ops.projects.map((prj) => {
     if (prj.status !== 'Active') return prj;
+    if (isOffShiftCatchUp && !shiftCompletedTick) return prj;
     const leadProfile = teamProfiles.find((t) => t.npcId === prj.leadNpcId);
     const skillBonus = leadProfile ? leadProfile.skillLevel / 75 : 1;
     const trainingBonus = ops.budget.trainingReserveK >= 30 ? 1.15 : 1.0;
     const step = shiftCompletedTick
       ? Math.round((100 / prj.durationShifts) * skillBonus * trainingBonus)
-      : Math.round((elapsed / 120) * (100 / prj.durationShifts) * skillBonus);
+      : Math.floor((elapsed / 480) * (100 / prj.durationShifts) * skillBonus);
     if (step <= 0) return prj;
 
     const nextProgress = Math.min(100, prj.progress + step);
@@ -646,9 +679,9 @@ export function stepOperationsSimulation(
     return { ...prj, progress: nextProgress };
   });
 
-  // 3. Check Enterprise Expansion milestones by day
+  // 3. Check Enterprise Expansion milestones by shift index
   const expansions = ops.expansions.map((exp) => {
-    if (exp.triggered || day < exp.minShiftDay) return exp;
+    if (exp.triggered || effectiveShiftIndex < exp.minShiftDay) return exp;
     if (exp.newAsset && !nextSoc.assets.some((a) => a.id === exp.newAsset!.id)) {
       nextSoc = {
         ...nextSoc,

@@ -1,10 +1,18 @@
+import { ShiftArchetype } from '../desktop/types';
+import { DEFAULT_RETENTION_LIMITS, RetentionLimits } from '../types';
 import { formatClockTime } from '../time/clock';
 import {
   DEFENSIVE_ACTIONS,
   computeBlastRadius,
   evaluateAndGeneratePirReport,
 } from './responseCatalog';
-import { BENIGN_TEMPLATES, SCENARIO_TRUTHS, SOC_SCENARIOS } from './scenarios';
+import {
+  BENIGN_TEMPLATES,
+  MULTI_DAY_SCENARIOS,
+  SCENARIO_TRUTHS,
+  SHIFT5_PAYROLL_SCENARIO,
+  SOC_SCENARIOS,
+} from './scenarios';
 import {
   ASTERION_ASSETS,
   INITIAL_SOC_ALERTS,
@@ -27,7 +35,7 @@ import {
   ValidationStepId,
 } from './types';
 
-const MAX_EVENT_HISTORY = 180;
+const MAX_EVENT_HISTORY = DEFAULT_RETENTION_LIMITS.maxTelemetryEvents;
 
 export function mulberry32(seed: number): () => number {
   let t = seed >>> 0;
@@ -80,6 +88,9 @@ export function createInitialSocState(): SocState {
     nextActionSeq: 1,
     lastEventGenSimMinute: 0,
     lastScenarioCheckSimMinute: 0,
+    archivedClosedAlertsCount: 0,
+    archivedClosedIncidentsCount: 0,
+    archivedPirReportsCount: 0,
   };
 }
 
@@ -143,6 +154,106 @@ export function normalizeSocState(raw: Partial<SocState> | undefined): SocState 
     nextActionSeq: raw.nextActionSeq ?? 1,
     lastEventGenSimMinute: raw.lastEventGenSimMinute ?? 0,
     lastScenarioCheckSimMinute: raw.lastScenarioCheckSimMinute ?? 0,
+    archivedClosedAlertsCount: raw.archivedClosedAlertsCount ?? 0,
+    archivedClosedIncidentsCount: raw.archivedClosedIncidentsCount ?? 0,
+    archivedPirReportsCount: raw.archivedPirReportsCount ?? 0,
+  };
+}
+
+const SHIFT_KEY_REGEX = /^shift_alert:s(\d+)_/;
+
+function inferMaxShiftInKeys(keys: string[]): number {
+  let maxShift = 1;
+  for (const key of keys) {
+    const match = SHIFT_KEY_REGEX.exec(key);
+    if (match) {
+      maxShift = Math.max(maxShift, Number(match[1]));
+    }
+  }
+  return maxShift;
+}
+
+/**
+ * Enforces configurable Endless Operations retention limits while never dropping
+ * active/open alerts, ongoing incidents, linked forensic evidence, or Story-1 keys.
+ */
+export function pruneSocState(
+  soc: SocState,
+  currentShiftIndex?: number,
+  limits: RetentionLimits = DEFAULT_RETENTION_LIMITS,
+): SocState {
+  const effectiveShift = Math.max(
+    1,
+    currentShiftIndex ?? inferMaxShiftInKeys(soc.triggeredStage2Keys),
+  );
+
+  // 1. Incidents: keep all active (non-Closed) + newest closed incidents up to limit
+  const activeIncidents = soc.incidents.filter((inc) => inc.status !== 'Closed');
+  const closedIncidents = soc.incidents
+    .filter((inc) => inc.status === 'Closed')
+    .sort((a, b) => b.createdSimMinute - a.createdSimMinute);
+  const keptClosedIncidents = closedIncidents.slice(0, Math.max(0, limits.maxClosedIncidents));
+  const droppedIncidents = closedIncidents.slice(Math.max(0, limits.maxClosedIncidents));
+
+  const nextIncidents = [...activeIncidents, ...keptClosedIncidents].sort(
+    (a, b) => b.createdSimMinute - a.createdSimMinute,
+  );
+
+  const activeIncidentAlertIds = new Set<string>();
+  const activeEvidenceIds = new Set<string>();
+  for (const inc of activeIncidents) {
+    inc.linkedAlertIds.forEach((id) => activeIncidentAlertIds.add(id));
+    inc.linkedEventIds.forEach((id) => activeEvidenceIds.add(id));
+  }
+
+  // 2. Alerts: keep all open/non-Closed or active-incident-linked + newest closed alerts up to limit
+  const essentialAlerts: SocAlert[] = [];
+  const closedAlerts: SocAlert[] = [];
+  for (const al of soc.alerts) {
+    if (al.status !== 'Closed' || activeIncidentAlertIds.has(al.id)) {
+      essentialAlerts.push(al);
+      al.relatedEventIds.forEach((id) => activeEvidenceIds.add(id));
+      al.pinnedEvidenceIds.forEach((id) => activeEvidenceIds.add(id));
+    } else {
+      closedAlerts.push(al);
+    }
+  }
+  closedAlerts.sort((a, b) => b.createdSimMinute - a.createdSimMinute);
+  const keptClosedAlerts = closedAlerts.slice(0, Math.max(0, limits.maxClosedAlerts));
+  const droppedAlertsCount = Math.max(0, closedAlerts.length - keptClosedAlerts.length);
+  const nextAlerts = [...essentialAlerts, ...keptClosedAlerts].sort(
+    (a, b) => b.createdSimMinute - a.createdSimMinute,
+  );
+
+  // 3. Telemetry Events: keep newest maxTelemetryEvents plus any pinned/linked active evidence
+  const sortedEvents = [...soc.events].sort((a, b) => b.simMinute - a.simMinute);
+  const headEvents = sortedEvents.slice(0, Math.max(1, limits.maxTelemetryEvents));
+  const headIds = new Set(headEvents.map((e) => e.id));
+  const preservedActiveEvents = sortedEvents.filter(
+    (e) => !headIds.has(e.id) && activeEvidenceIds.has(e.id),
+  );
+  const nextEvents = [...headEvents, ...preservedActiveEvents];
+
+  // 4. Triggered scenario keys: retain all permanent/story keys & recent shift keys
+  const minRetainedShift = Math.max(1, effectiveShift - Math.max(1, limits.shiftScenarioKeyWindow));
+  const nextTriggeredKeys = soc.triggeredStage2Keys.filter((key) => {
+    const match = SHIFT_KEY_REGEX.exec(key);
+    if (!match) return true;
+    return Number(match[1]) >= minRetainedShift;
+  });
+
+  const droppedPirCount = droppedIncidents.filter((inc) => Boolean(inc.report)).length;
+
+  return {
+    ...soc,
+    events: nextEvents,
+    alerts: nextAlerts,
+    incidents: nextIncidents,
+    triggeredStage2Keys: nextTriggeredKeys,
+    archivedClosedAlertsCount: (soc.archivedClosedAlertsCount ?? 0) + droppedAlertsCount,
+    archivedClosedIncidentsCount:
+      (soc.archivedClosedIncidentsCount ?? 0) + droppedIncidents.length,
+    archivedPirReportsCount: (soc.archivedPirReportsCount ?? 0) + droppedPirCount,
   };
 }
 
@@ -156,10 +267,13 @@ export function stepSocSimulation(
   totalSimMinutes: number,
   minuteOfDay: number,
   seed: number,
+  shiftIndex = 1,
+  shiftStartTotalMinutes = 0,
+  shiftArchetype?: ShiftArchetype,
 ): SocStepResult {
   let nextSoc = soc;
   const newlyGeneratedAlerts: SocAlert[] = [];
-  const rand = mulberry32(seed + Math.floor(totalSimMinutes * 13));
+  const rand = mulberry32(seed + Math.floor(totalSimMinutes) * 13);
 
   // 1. Routine background telemetry every ~2.5 sim minutes
   if (totalSimMinutes - soc.lastEventGenSimMinute >= 2.5) {
@@ -317,6 +431,98 @@ export function stepSocSimulation(
       }
     }
 
+    // 3. Multi-day scenario progression for Shifts #2+ (respecting Shift #5 scripted assist & Quiet Watch)
+    if (shiftIndex >= 2) {
+      const shiftElapsed = Math.max(0, totalSimMinutes - shiftStartTotalMinutes);
+      const slotThresholds =
+        shiftIndex === 5
+          ? [15, 25]
+          : shiftArchetype === 'Quiet Watch'
+            ? [15]
+            : [15, 120];
+      for (let slot = 0; slot < slotThresholds.length; slot++) {
+        const triggerKey = `shift_alert:s${shiftIndex}_${slot}`;
+        if (
+          !triggeredStage2Keys.includes(triggerKey) &&
+          shiftElapsed >= slotThresholds[slot]
+        ) {
+          triggeredStage2Keys.push(triggerKey);
+          const openCount = alerts.filter((a) => a.status !== 'Closed').length;
+          if (openCount < 8 && MULTI_DAY_SCENARIOS.length > 0) {
+            const tpl =
+              shiftIndex === 5
+                ? slot === 0
+                  ? SHIFT5_PAYROLL_SCENARIO
+                  : MULTI_DAY_SCENARIOS[1]
+                : shiftArchetype === 'Quiet Watch'
+                  ? MULTI_DAY_SCENARIOS.find((m) => m.key === 'md_maint_cert_renew') ??
+                    MULTI_DAY_SCENARIOS[MULTI_DAY_SCENARIOS.length - 1]
+                  : MULTI_DAY_SCENARIOS[(shiftIndex * 2 + slot) % MULTI_DAY_SCENARIOS.length];
+            const corrId = `CORR-SHIFT-${shiftIndex}-${slot + 1}`;
+            const evtId = `EVT-${eventSeq++}`;
+            const evt: TelemetryEvent = {
+              id: evtId,
+              simMinute: totalSimMinutes,
+              timestamp: ts,
+              source: tpl.source,
+              category: tpl.category,
+              assetId: tpl.assetId,
+              userRef: tpl.userRef,
+              summary: tpl.summary,
+              metadata: { ...tpl.metadata, shift: String(shiftIndex) },
+              correlationId: corrId,
+              reliability: 'High',
+            };
+            const alertId = `ALRT-${alertSeq++}`;
+            const newAlert: SocAlert = {
+              id: alertId,
+              createdSimMinute: totalSimMinutes,
+              timestamp: ts,
+              title: tpl.title,
+              source: tpl.source,
+              assetId: tpl.assetId,
+              assetName: tpl.assetId,
+              userRef: tpl.userRef,
+              severity: tpl.severity,
+              confidence: tpl.confidence,
+              businessImpact: tpl.businessImpact,
+              detectionRationale: tpl.detectionRationale,
+              summary: tpl.summary,
+              recommendedAction: tpl.recommendedAction,
+              correlationId: corrId,
+              relatedEventIds: [evtId],
+              pinnedEvidenceIds: [],
+              status: 'New',
+              classification: 'Unclassified',
+              owner: 'Unassigned',
+              analystNote: '',
+              scenarioKey: tpl.key,
+              hypotheses: [],
+              guidedSteps: tpl.guidedSteps.map((g, idx) => ({
+                id: `gs-${idx + 1}`,
+                label: g.label,
+                hint: g.hint,
+                completed: false,
+              })),
+              timeline: [
+                {
+                  timestamp: ts,
+                  actor: 'Detection Engine',
+                  action: `Shift #${shiftIndex} alert generated (Severity: ${tpl.severity})`,
+                },
+              ],
+            };
+            events = [evt, ...events].slice(0, MAX_EVENT_HISTORY);
+            alerts = [newAlert, ...alerts];
+            assets = assets.map((a) =>
+              a.id === tpl.assetId ? { ...a, riskState: 'Under Investigation' } : a,
+            );
+            newlyGeneratedAlerts.push(newAlert);
+          }
+        }
+      }
+    }
+
     nextSoc = {
       ...nextSoc,
       events,
@@ -329,7 +535,7 @@ export function stepSocSimulation(
     };
   }
 
-  return { soc: nextSoc, newlyGeneratedAlerts };
+  return { soc: pruneSocState(nextSoc, shiftIndex), newlyGeneratedAlerts };
 }
 
 export function transitionAlertStatus(

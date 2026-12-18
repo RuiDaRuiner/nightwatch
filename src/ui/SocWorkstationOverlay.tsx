@@ -2,7 +2,12 @@ import { useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { OfficeAudioEngine } from '../game/audio/audioEngine';
 import { useNightwatchStore } from '../game/store';
-import { formatCalendarDate, formatClockTime, getShiftType } from '../game/time/clock';
+import {
+  formatCalendarDate,
+  formatClockTime,
+  getShiftType,
+  hasReachedShiftEnd,
+} from '../game/time/clock';
 import { SocAlertsTab } from './soc/SocAlertsTab';
 import { SocAssetsTab } from './soc/SocAssetsTab';
 import { SocCalendarTab } from './soc/SocCalendarTab';
@@ -42,6 +47,12 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
     soc.incidents[0]?.id ?? '',
   );
 
+  const shiftIndex = Math.max(1, career.currentShiftIndex || 1);
+  const shiftEndDue = hasReachedShiftEnd(
+    clock,
+    career.currentShiftStartDay || 1,
+    career.currentShiftStartTotalMinutes || 0,
+  );
   const openAlertsCount = soc.alerts.filter((a) => a.status !== 'Closed').length;
   const openIncidentsCount = soc.incidents.filter((i) => i.status !== 'Closed').length;
   const reportsCount = soc.incidents.filter((i) => Boolean(i.report)).length;
@@ -124,8 +135,13 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
                 {formatClockTime(clock.minuteOfDay)}
               </span>
               <span className="text-slate-400">
-                {formatCalendarDate(clock.day)} · {getShiftType(clock.minuteOfDay)}
+                {formatCalendarDate(clock.day)} · Shift #{shiftIndex} ({getShiftType(clock.minuteOfDay)})
               </span>
+              {shiftEndDue && (
+                <span className="text-[11px] font-semibold text-amber-300">
+                  Handover Due
+                </span>
+              )}
               <div className="ml-1 flex items-center gap-1">
                 <button
                   type="button"
@@ -178,6 +194,7 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
         >
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
+            const isHandoverDueTab = tab.id === 'calendar' && shiftEndDue;
             return (
               <button
                 key={tab.id}
@@ -189,10 +206,17 @@ export function SocWorkstationOverlay({ audioEngine }: SocWorkstationOverlayProp
                 className={`flex items-center gap-2 rounded px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-teal-500/20 text-teal-200 border border-teal-500/40'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                    : isHandoverDueTab
+                      ? 'border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                      : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
                 }`}
               >
                 <span>{tab.label}</span>
+                {isHandoverDueTab && (
+                  <span className="font-mono-tabular text-[10px] font-semibold text-amber-300">
+                    Due
+                  </span>
+                )}
                 {typeof tab.count === 'number' && (
                   <span className="font-mono-tabular text-[11px] text-slate-400">
                     {tab.count}

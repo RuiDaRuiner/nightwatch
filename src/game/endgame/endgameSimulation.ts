@@ -8,7 +8,7 @@ import {
 import { CareerState } from '../career/types';
 import { createInitialOperationsState } from '../operations/operationsSimulation';
 import { OperationsState } from '../operations/types';
-import { mulberry32 } from '../soc/socSimulation';
+import { mulberry32, pruneSocState } from '../soc/socSimulation';
 import { SocAlert, SocState, TelemetryEvent } from '../soc/types';
 import { createInitialSpecializationsState } from '../specializations/specializationsSimulation';
 import { SpecializationsState } from '../specializations/types';
@@ -337,6 +337,7 @@ export function generateEndlessOperationsWave(
   totalSimMinutes: number,
   timestamp: string,
   seed: number,
+  currentShiftIndex?: number,
 ): {
   endgame: EndgameState;
   soc: SocState;
@@ -414,19 +415,24 @@ export function generateEndlessOperationsWave(
     hypotheses: [],
   };
 
+  const nextSoc = pruneSocState(
+    {
+      ...soc,
+      events: [evt, ...soc.events],
+      alerts: [alert, ...soc.alerts],
+      nextEventSeq: soc.nextEventSeq + 1,
+      nextAlertSeq: soc.nextAlertSeq + 1,
+    },
+    currentShiftIndex,
+  );
+
   return {
     endgame: {
       ...endgame,
       endlessWaveCount: endgame.endlessWaveCount + 1,
       lastEndlessWaveMinute: totalSimMinutes,
     },
-    soc: {
-      ...soc,
-      events: [...soc.events, evt].slice(-180),
-      alerts: [alert, ...soc.alerts],
-      nextEventSeq: soc.nextEventSeq + 1,
-      nextAlertSeq: soc.nextAlertSeq + 1,
-    },
+    soc: nextSoc,
     generatedAlert: alert,
   };
 }
@@ -437,6 +443,7 @@ export function stepEndgameSimulation(
   totalSimMinutes: number,
   timestamp: string,
   seed: number,
+  currentShiftIndex?: number,
 ): {
   endgame: EndgameState;
   soc: SocState;
@@ -453,7 +460,14 @@ export function stepEndgameSimulation(
   if (soc.alerts.filter((a) => a.status !== 'Closed').length >= 10) {
     return { endgame, soc };
   }
-  const res = generateEndlessOperationsWave(endgame, soc, totalSimMinutes, timestamp, seed);
+  const res = generateEndlessOperationsWave(
+    endgame,
+    soc,
+    totalSimMinutes,
+    timestamp,
+    seed,
+    currentShiftIndex,
+  );
   return { endgame: res.endgame, soc: res.soc, generatedAlert: res.generatedAlert };
 }
 

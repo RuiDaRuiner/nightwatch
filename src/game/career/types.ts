@@ -3,6 +3,10 @@ export type CareerRankId =
   | 'junior_analyst'
   | 'soc_analyst'
   | 'senior_analyst'
+  | 'night_watch_lead';
+
+export type LegacyCareerRankId =
+  | CareerRankId
   | 'ir_specialist'
   | 'soc_team_lead'
   | 'soc_manager'
@@ -100,6 +104,7 @@ export type CalendarEventKind =
 export interface ShiftCalendarEntry {
   id: string;
   day: number;
+  shiftIndex?: number;
   startMinute: number;
   endMinute: number;
   title: string;
@@ -112,6 +117,7 @@ export interface ShiftCalendarEntry {
 export interface HandoverRecord {
   id: string;
   day: number;
+  shiftIndex?: number;
   timestamp: string;
   author: string;
   incomingLead: string;
@@ -158,4 +164,24 @@ export interface CareerState {
   nextHandoverSeq: number;
   nextConsequenceSeq: number;
   lastEvaluatedShiftDay: number;
+  /** Persistent 1-based shift counter independent of calendar midnight rollovers */
+  currentShiftIndex: number;
+  /** Calendar day on which the active shift began */
+  currentShiftStartDay: number;
+  /** Clock totalMinutes at the start of the active shift */
+  currentShiftStartTotalMinutes: number;
+  /** Last calendar day on which daily resets were executed */
+  lastDailyResetDay: number;
+  /** Shift index for which the 06:00 handover reminder banner has been shown */
+  shiftEndReminderShownForShift: number;
+  /** Historical handover count preserved if old handovers are pruned */
+  archivedHandoversCount?: number;
+  /** Historical review count preserved if old reviews are pruned */
+  archivedReviewsCount?: number;
+  /** Recent shift archetypes used to ensure natural pacing without back-to-back extremes */
+  shiftArchetypeHistory?: Array<'Quiet Watch' | 'Routine Operations' | 'Escalating Watch' | 'Critical Night'>;
+  /** Single active security improvement selected at Night Watch Lead */
+  activeUpgradeId?: string | null;
+  /** Completed security improvements carried across shifts */
+  completedUpgradeIds?: string[];
 }

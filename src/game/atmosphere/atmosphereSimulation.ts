@@ -1,4 +1,4 @@
-import { NpcState, WeatherCondition } from '../types';
+import { DEFAULT_RETENTION_LIMITS, NpcState, WeatherCondition } from '../types';
 import {
   AtmosphereState,
   MysteryClue,
@@ -210,11 +210,19 @@ export function stepAtmosphereSimulation(
   let newEvent: NightAtmosphereEvent | undefined;
 
   for (const ev of NIGHT_ATMOSPHERE_EVENTS) {
-    if (next.triggeredEventIds.includes(ev.id)) continue;
+    const eventKey = `${ev.id}:d${day}`;
+    if (
+      next.triggeredEventIds.includes(eventKey) ||
+      (day === 1 && next.triggeredEventIds.includes(ev.id))
+    ) {
+      continue;
+    }
     if (isMinuteWithinWindow(minuteOfDay, ev.triggerMinuteOfDay, 12)) {
       next = {
         ...next,
-        triggeredEventIds: [...next.triggeredEventIds, ev.id],
+        triggeredEventIds: [...next.triggeredEventIds, eventKey].slice(
+          -DEFAULT_RETENTION_LIMITS.maxAtmosphereTriggeredIds,
+        ),
         eventLog: [
           {
             id: ev.id,
@@ -225,7 +233,7 @@ export function stepAtmosphereSimulation(
             description: ev.description,
           },
           ...next.eventLog,
-        ].slice(0, 30),
+        ].slice(0, DEFAULT_RETENTION_LIMITS.maxAtmosphereEventLog),
         lastAudioCaption: ev.audioCaption,
       };
       newEvent = ev;
@@ -333,7 +341,7 @@ export function discoverMysteryClue(
                 'Confirmed legacy test harness origin across Archive Lounge, Server Vault, and Executive Suite records.',
             },
             ...atmosphere.eventLog,
-          ].slice(0, 30)
+          ].slice(0, DEFAULT_RETENTION_LIMITS.maxAtmosphereEventLog)
         : atmosphere.eventLog,
     },
     newlyDiscovered: updated,

@@ -1,14 +1,15 @@
 import { normalizeAtmosphereState } from '../game/atmosphere/atmosphereSimulation';
-import { AudioMoodState } from '../game/audio/audioDirector';
-import { normalizeCareerState } from '../game/career/careerSimulation';
+import { getRankDef, normalizeCareerState } from '../game/career/careerSimulation';
+import { normalizeDesktopState } from '../game/desktop/desktopSimulation';
 import { normalizeEndgameState } from '../game/endgame/endgameSimulation';
-import { normalizeEventDirectorState } from '../game/events/eventDirector';
-import { createInitialNpcs } from '../game/npc/npcSimulation';
+import { createInitialNpcs, inferRelationshipTier, normalizeNpcState } from '../game/npc/npcSimulation';
 import { normalizeOperationsState } from '../game/operations/operationsSimulation';
 import { createInitialSocState, normalizeSocState } from '../game/soc/socSimulation';
 import { normalizeSpecializationsState } from '../game/specializations/specializationsSimulation';
+import { CareerState } from '../game/career/types';
 import {
   GameSettings,
+  PlayerState,
   SaveGame,
   SaveGameV1,
   SaveGameV2,
@@ -21,6 +22,7 @@ import {
   SaveGameV9,
   SaveGameV10,
   SaveSlotMetadata,
+  SimulationClock,
 } from '../game/types';
 import { createInitialWeatherState } from '../game/weather/weatherSimulation';
 
@@ -47,12 +49,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
     muted: false,
     masterVolume: 0.65,
     ambienceVolume: 0.5,
-    musicVolume: 0.5,
     sfxVolume: 0.75,
-    adaptiveAudioEnabled: true,
-    environmentalAudioEnabled: true,
-    paranormalEventsEnabled: true,
-    horrorIntensity: 0.65,
   },
   needReminders: true,
   highContrastHud: false,
@@ -98,16 +95,19 @@ function mergeLegacyNpc(legacyNpc: SaveGameV2['npc'] | undefined): ReturnType<ty
   const npcs = createInitialNpcs();
   if (!legacyNpc) return npcs;
   return npcs.map((n, idx) =>
-    idx === 0
-      ? {
-          ...n,
-          position: { ...legacyNpc.position },
-          facing: legacyNpc.facing,
-          trust: legacyNpc.trust ?? n.trust,
-          coffeeCount: legacyNpc.coffeeCount ?? n.coffeeCount,
-          lastRemark: legacyNpc.lastRemark ?? n.lastRemark,
-        }
-      : n,
+    normalizeNpcState(
+      idx === 0
+        ? {
+            ...n,
+            position: { ...legacyNpc.position },
+            facing: legacyNpc.facing,
+            trust: legacyNpc.trust ?? n.trust,
+            relationshipTier: inferRelationshipTier(legacyNpc.trust ?? n.trust),
+            coffeeCount: legacyNpc.coffeeCount ?? n.coffeeCount,
+            lastRemark: legacyNpc.lastRemark ?? n.lastRemark,
+          }
+        : n,
+    ),
   );
 }
 
@@ -121,6 +121,43 @@ export function normalizeSettings(raw: Partial<GameSettings> | undefined): GameS
     uiTextScale: raw.uiTextScale === 'large' ? 'large' : 'normal',
     ambientAudioCaptions: raw.ambientAudioCaptions ?? DEFAULT_SETTINGS.ambientAudioCaptions,
   };
+}
+
+function normalizeMigratedCareer(
+  rawCareer: Partial<CareerState> | undefined,
+  clock: SimulationClock,
+  player: PlayerState,
+): CareerState {
+  const hasShiftFields =
+    rawCareer &&
+    typeof rawCareer.currentShiftIndex === 'number' &&
+    typeof rawCareer.currentShiftStartDay === 'number' &&
+    typeof rawCareer.lastDailyResetDay === 'number';
+  if (hasShiftFields) {
+    return normalizeCareerState(rawCareer, player.name);
+  }
+  const inferredShiftIndex = Math.max(
+    1,
+    (rawCareer?.handovers?.length ?? player.shiftsCompleted ?? 0) + 1,
+  );
+  const inferredStartDay =
+    clock.minuteOfDay < 22 * 60 ? Math.max(1, clock.day - 1) : clock.day;
+  const inferredStartTotalMinutes = Math.min(
+    clock.totalMinutes,
+    Math.max(0, (inferredStartDay - 1) * 1440),
+  );
+  return normalizeCareerState(
+    {
+      ...rawCareer,
+      currentShiftIndex: rawCareer?.currentShiftIndex ?? inferredShiftIndex,
+      currentShiftStartDay: rawCareer?.currentShiftStartDay ?? inferredStartDay,
+      currentShiftStartTotalMinutes:
+        rawCareer?.currentShiftStartTotalMinutes ?? inferredStartTotalMinutes,
+      lastDailyResetDay: rawCareer?.lastDailyResetDay ?? clock.day,
+      shiftEndReminderShownForShift: rawCareer?.shiftEndReminderShownForShift ?? 0,
+    },
+    player.name,
+  );
 }
 
 export function migrateSaveData(raw: unknown): SaveGameV10 {
@@ -156,6 +193,8 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       };
     });
     const seed = candidate.seed ?? 1998;
+    const soc = normalizeSocState({ ...baseSoc, alerts: migratedAlerts });
+    const career = normalizeMigratedCareer(undefined, candidate.clock, candidate.player);
     return {
       schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
@@ -164,16 +203,15 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       seed,
       clock: candidate.clock,
       weather: createInitialWeatherState(seed),
-      player: candidate.player,
+      player: { ...candidate.player, roleTitle: getRankDef(career.rankId).title },
       npcs: mergeLegacyNpc(candidate.npc),
-      soc: normalizeSocState({ ...baseSoc, alerts: migratedAlerts }),
-      career: normalizeCareerState(undefined, candidate.player.name),
+      soc,
+      career,
       operations: normalizeOperationsState(undefined),
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
+      desktop: normalizeDesktopState(undefined, soc, career, candidate.player.name),
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -183,6 +221,8 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       throw new Error('v2 save file is missing required simulation fields.');
     }
     const seed = candidate.seed ?? 1998;
+    const soc = normalizeSocState(candidate.soc);
+    const career = normalizeMigratedCareer(undefined, candidate.clock, candidate.player);
     return {
       schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
@@ -191,16 +231,15 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       seed,
       clock: candidate.clock,
       weather: createInitialWeatherState(seed),
-      player: candidate.player,
+      player: { ...candidate.player, roleTitle: getRankDef(career.rankId).title },
       npcs: mergeLegacyNpc(candidate.npc),
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(undefined, candidate.player.name),
+      soc,
+      career,
       operations: normalizeOperationsState(undefined),
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
+      desktop: normalizeDesktopState(undefined, soc, career, candidate.player.name),
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -210,6 +249,8 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       throw new Error(`v${String(candidate.schemaVersion)} save file is missing required simulation fields.`);
     }
     const seed = candidate.seed ?? 1998;
+    const soc = normalizeSocState(candidate.soc);
+    const career = normalizeMigratedCareer(undefined, candidate.clock, candidate.player);
     return {
       schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
@@ -218,16 +259,15 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       seed,
       clock: candidate.clock,
       weather: candidate.weather ?? createInitialWeatherState(seed),
-      player: candidate.player,
-      npcs: candidate.npcs,
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(undefined, candidate.player.name),
+      player: { ...candidate.player, roleTitle: getRankDef(career.rankId).title },
+      npcs: candidate.npcs.map((n) => normalizeNpcState(n)),
+      soc,
+      career,
       operations: normalizeOperationsState(undefined),
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
+      desktop: normalizeDesktopState(undefined, soc, career, candidate.player.name),
       settings: normalizeSettings(candidate.settings),
     };
   }
@@ -237,6 +277,8 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       throw new Error('v5 save file is missing required simulation fields.');
     }
     const seed = candidate.seed ?? 1998;
+    const soc = normalizeSocState(candidate.soc);
+    const career = normalizeMigratedCareer(candidate.career, candidate.clock, candidate.player);
     return {
       schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
@@ -245,25 +287,62 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       seed,
       clock: candidate.clock,
       weather: candidate.weather ?? createInitialWeatherState(seed),
-      player: candidate.player,
-      npcs: candidate.npcs,
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(candidate.career, candidate.player.name),
+      player: { ...candidate.player, roleTitle: getRankDef(career.rankId).title },
+      npcs: candidate.npcs.map((n) => normalizeNpcState(n)),
+      soc,
+      career,
       operations: normalizeOperationsState(undefined),
       specializations: normalizeSpecializationsState(undefined),
       endgame: normalizeEndgameState(undefined),
       atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
+      desktop: normalizeDesktopState(undefined, soc, career, candidate.player.name),
       settings: normalizeSettings(candidate.settings),
     };
   }
 
-  if (candidate.schemaVersion === 6) {
+  if (
+    candidate.schemaVersion === 6 ||
+    candidate.schemaVersion === 7 ||
+    candidate.schemaVersion === 8 ||
+    candidate.schemaVersion === 9 ||
+    candidate.schemaVersion === 10
+  ) {
     if (!candidate.clock || !candidate.player || !Array.isArray(candidate.npcs) || !candidate.soc) {
-      throw new Error('v6 save file is missing required simulation fields.');
+      throw new Error(
+        `v${String(candidate.schemaVersion)} save file is missing required simulation fields.`,
+      );
     }
     const seed = candidate.seed ?? 1998;
+    const soc = normalizeSocState(candidate.soc);
+    const operations = normalizeOperationsState(candidate.operations);
+    let career = normalizeMigratedCareer(candidate.career, candidate.clock, candidate.player);
+    if ((career.completedUpgradeIds ?? []).length === 0) {
+      const doneProjects = operations.projects
+        .filter((p) => p.status === 'Completed')
+        .map((p) => p.id);
+      if (doneProjects.length > 0) {
+        career = { ...career, completedUpgradeIds: doneProjects };
+      }
+    }
+    const specializations =
+      candidate.schemaVersion >= 7
+        ? normalizeSpecializationsState(candidate.specializations)
+        : normalizeSpecializationsState(undefined);
+    const endgame =
+      candidate.schemaVersion >= 8
+        ? normalizeEndgameState(candidate.endgame)
+        : normalizeEndgameState(undefined);
+    const atmosphere =
+      candidate.schemaVersion >= 9
+        ? normalizeAtmosphereState(candidate.atmosphere)
+        : normalizeAtmosphereState(undefined);
+    const desktop = normalizeDesktopState(
+      candidate.schemaVersion >= 10 ? candidate.desktop : undefined,
+      soc,
+      career,
+      candidate.player.name,
+    );
+
     return {
       schemaVersion: 10,
       slotId: candidate.slotId ?? 'slot_1',
@@ -272,144 +351,20 @@ export function migrateSaveData(raw: unknown): SaveGameV10 {
       seed,
       clock: candidate.clock,
       weather: candidate.weather ?? createInitialWeatherState(seed),
-      player: candidate.player,
-      npcs: candidate.npcs,
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(candidate.career, candidate.player.name),
-      operations: normalizeOperationsState(candidate.operations),
-      specializations: normalizeSpecializationsState(undefined),
-      endgame: normalizeEndgameState(undefined),
-      atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
+      player: { ...candidate.player, roleTitle: getRankDef(career.rankId).title },
+      npcs: candidate.npcs.map((n) => normalizeNpcState(n)),
+      soc,
+      career,
+      operations,
+      specializations,
+      endgame,
+      atmosphere,
+      desktop,
       settings: normalizeSettings(candidate.settings),
     };
   }
 
-  if (candidate.schemaVersion === 7) {
-    if (!candidate.clock || !candidate.player || !Array.isArray(candidate.npcs) || !candidate.soc) {
-      throw new Error('v7 save file is missing required simulation fields.');
-    }
-    const seed = candidate.seed ?? 1998;
-    return {
-      schemaVersion: 10,
-      slotId: candidate.slotId ?? 'slot_1',
-      label: candidate.label ?? 'Night Shift',
-      savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
-      seed,
-      clock: candidate.clock,
-      weather: candidate.weather ?? createInitialWeatherState(seed),
-      player: candidate.player,
-      npcs: candidate.npcs,
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(candidate.career, candidate.player.name),
-      operations: normalizeOperationsState(candidate.operations),
-      specializations: normalizeSpecializationsState(candidate.specializations),
-      endgame: normalizeEndgameState(undefined),
-      atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
-      settings: normalizeSettings(candidate.settings),
-    };
-  }
-
-  if (candidate.schemaVersion === 8) {
-    if (!candidate.clock || !candidate.player || !Array.isArray(candidate.npcs) || !candidate.soc) {
-      throw new Error('v8 save file is missing required simulation fields.');
-    }
-    const seed = candidate.seed ?? 1998;
-    return {
-      schemaVersion: 10,
-      slotId: candidate.slotId ?? 'slot_1',
-      label: candidate.label ?? 'Night Shift',
-      savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
-      seed,
-      clock: candidate.clock,
-      weather: candidate.weather ?? createInitialWeatherState(seed),
-      player: candidate.player,
-      npcs: candidate.npcs,
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(candidate.career, candidate.player.name),
-      operations: normalizeOperationsState(candidate.operations),
-      specializations: normalizeSpecializationsState(candidate.specializations),
-      endgame: normalizeEndgameState(candidate.endgame),
-      atmosphere: normalizeAtmosphereState(undefined),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
-      settings: normalizeSettings(candidate.settings),
-    };
-  }
-
-  if (candidate.schemaVersion === 9) {
-    if (!candidate.clock || !candidate.player || !Array.isArray(candidate.npcs) || !candidate.soc) {
-      throw new Error('v9 save file is missing required simulation fields.');
-    }
-    const seed = candidate.seed ?? 1998;
-    return {
-      schemaVersion: 10,
-      slotId: candidate.slotId ?? 'slot_1',
-      label: candidate.label ?? 'Night Shift',
-      savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
-      seed,
-      clock: candidate.clock,
-      weather: candidate.weather ?? createInitialWeatherState(seed),
-      player: candidate.player,
-      npcs: candidate.npcs,
-      soc: normalizeSocState(candidate.soc),
-      career: normalizeCareerState(candidate.career, candidate.player.name),
-      operations: normalizeOperationsState(candidate.operations),
-      specializations: normalizeSpecializationsState(candidate.specializations),
-      endgame: normalizeEndgameState(candidate.endgame),
-      atmosphere: normalizeAtmosphereState(candidate.atmosphere),
-      events: normalizeEventDirectorState(undefined),
-      audioMood: 'Calm',
-      settings: normalizeSettings(candidate.settings),
-    };
-  }
-
-  if (candidate.schemaVersion !== 10) {
-    throw new Error(`Unsupported save schema version: ${String(candidate.schemaVersion)}`);
-  }
-
-  if (!candidate.clock || !candidate.player || !Array.isArray(candidate.npcs) || !candidate.soc) {
-    throw new Error('Save file is missing required simulation fields.');
-  }
-
-  const seed = candidate.seed ?? 1998;
-  const validMoods: AudioMoodState[] = [
-    'Calm',
-    'Normal',
-    'Busy',
-    'Tension',
-    'Critical',
-    'Mystery',
-    'Horror',
-    'Relief',
-  ];
-  const audioMood: AudioMoodState = validMoods.includes(candidate.audioMood as AudioMoodState)
-    ? (candidate.audioMood as AudioMoodState)
-    : 'Calm';
-
-  return {
-    schemaVersion: 10,
-    slotId: candidate.slotId ?? 'slot_1',
-    label: candidate.label ?? 'Night Shift',
-    savedAtIso: candidate.savedAtIso ?? new Date().toISOString(),
-    seed,
-    clock: candidate.clock,
-    weather: candidate.weather ?? createInitialWeatherState(seed),
-    player: candidate.player,
-    npcs: candidate.npcs,
-    soc: normalizeSocState(candidate.soc),
-    career: normalizeCareerState(candidate.career, candidate.player.name),
-    operations: normalizeOperationsState(candidate.operations),
-    specializations: normalizeSpecializationsState(candidate.specializations),
-    endgame: normalizeEndgameState(candidate.endgame),
-    atmosphere: normalizeAtmosphereState(candidate.atmosphere),
-    events: normalizeEventDirectorState(candidate.events),
-    audioMood,
-    settings: normalizeSettings(candidate.settings),
-  };
+  throw new Error(`Unsupported save schema version: ${String(candidate.schemaVersion)}`);
 }
 
 export async function saveGameToSlot(save: SaveGame): Promise<void> {

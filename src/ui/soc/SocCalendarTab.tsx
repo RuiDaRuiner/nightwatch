@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { CalendarDays, CheckCircle2, ClipboardCheck, Clock } from 'lucide-react';
 import { useNightwatchStore } from '../../game/store';
-import { formatCalendarDate, formatClockTime, getShiftType } from '../../game/time/clock';
+import {
+  formatCalendarDate,
+  formatClockTime,
+  getShiftType,
+  hasReachedShiftEnd,
+} from '../../game/time/clock';
 
 export function SocCalendarTab() {
   const clock = useNightwatchStore((s) => s.clock);
@@ -14,6 +19,12 @@ export function SocCalendarTab() {
     'Verified #CHG-219 VPN maintenance context; documented open queue items and active incident status for morning crew.',
   );
 
+  const shiftIndex = Math.max(1, career.currentShiftIndex || 1);
+  const shiftEndDue = hasReachedShiftEnd(
+    clock,
+    career.currentShiftStartDay || 1,
+    career.currentShiftStartTotalMinutes || 0,
+  );
   const openAlertsCount = soc.alerts.filter((a) => a.status !== 'Closed').length;
   const openIncidentsCount = soc.incidents.filter((i) => i.status !== 'Closed').length;
 
@@ -30,13 +41,19 @@ export function SocCalendarTab() {
             <div className="flex items-center gap-2">
               <ClipboardCheck className="h-4 w-4 text-teal-300" />
               <h2 className="text-sm font-semibold text-slate-100">
-                End-of-Shift Handover (Shift #{clock.day})
+                End-of-Shift Handover (Shift #{shiftIndex})
               </h2>
             </div>
             <span className="font-mono-tabular text-xs text-amber-300">
               {formatCalendarDate(clock.day)} · {formatClockTime(clock.minuteOfDay)} ({getShiftType(clock.minuteOfDay)})
             </span>
           </div>
+
+          {shiftEndDue && (
+            <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
+              06:00 Shift End Reached — Priya Nair is arriving for Day Shift. Review your open queue and submit handover to conclude Shift #{shiftIndex}.
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-3 text-xs">
             <div className="rounded border border-slate-800 bg-[#070d11] p-3">
@@ -75,8 +92,8 @@ export function SocCalendarTab() {
               className="w-full rounded border border-slate-700 bg-[#070d11] p-3 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-slate-400">
-              Submitting handover concludes this shift, logs your notes for morning crew, restores
-              rest between shifts, and advances to Shift #{clock.day + 1} (22:00).
+              Submitting handover concludes Shift #{shiftIndex}, logs your notes for morning crew, restores
+              rest across the off-shift break, and advances to Shift #{shiftIndex + 1} (22:00).
             </p>
           </div>
 
@@ -113,7 +130,7 @@ export function SocCalendarTab() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono-tabular font-semibold text-teal-300">
-                      {h.id} · Day {h.day} ({h.timestamp})
+                      {h.id} · Shift #{h.shiftIndex ?? h.day} ({formatCalendarDate(h.day)} · {h.timestamp})
                     </span>
                     <span className="rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[10px] text-emerald-200">
                       {h.qualityVerdict}
@@ -142,28 +159,29 @@ export function SocCalendarTab() {
 
         <div className="divide-y divide-slate-800/70">
           {career.calendar.map((entry) => {
-            const isToday = entry.day === clock.day;
+            const entryShiftIndex = entry.shiftIndex ?? entry.day;
+            const isActiveShift = entryShiftIndex === shiftIndex;
             return (
               <div
                 key={entry.id}
                 className={`flex flex-wrap items-start justify-between gap-3 px-5 py-3.5 text-xs ${
-                  isToday ? 'bg-teal-950/20' : ''
+                  isActiveShift ? 'bg-teal-950/20' : ''
                 }`}
               >
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono-tabular font-semibold text-amber-300">
                       {formatCalendarDate(entry.day)}
                     </span>
                     <span className="font-mono-tabular text-slate-400">
-                      {formatClockTime(entry.startMinute)}–{formatClockTime(entry.endMinute)}
+                      Shift #{entryShiftIndex} · {formatClockTime(entry.startMinute)}–{formatClockTime(entry.endMinute)}
                     </span>
                     <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
                       {entry.kind}
                     </span>
-                    {isToday && (
+                    {isActiveShift && (
                       <span className="rounded border border-teal-500/40 bg-teal-950/50 px-1.5 py-0.5 text-[10px] text-teal-200">
-                        Active Day
+                        Active Shift
                       </span>
                     )}
                   </div>

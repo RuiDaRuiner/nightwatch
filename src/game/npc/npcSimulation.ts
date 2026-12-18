@@ -31,6 +31,34 @@ export function isMinuteWithinShift(
   return minuteOfDay >= startMinute || minuteOfDay < endMinute;
 }
 
+export function inferRelationshipTier(
+  trust: number,
+): NonNullable<NpcState['relationshipTier']> {
+  if (trust >= 82) return 'close';
+  if (trust >= 70) return 'confidant';
+  if (trust >= 60) return 'teammate';
+  return 'acquaintance';
+}
+
+const VALID_RELATIONSHIP_TIERS = new Set<NonNullable<NpcState['relationshipTier']>>([
+  'acquaintance',
+  'teammate',
+  'confidant',
+  'close',
+]);
+
+export function normalizeNpcState(npc: NpcState): NpcState {
+  const tier =
+    npc.relationshipTier && VALID_RELATIONSHIP_TIERS.has(npc.relationshipTier)
+      ? npc.relationshipTier
+      : inferRelationshipTier(npc.trust);
+  return {
+    ...npc,
+    relationshipTier: tier,
+    romanceOptIn: npc.romanceOptIn ?? 'none',
+  };
+}
+
 export function createInitialNpcs(): NpcState[] {
   return [
     {
@@ -56,6 +84,8 @@ export function createInitialNpcs(): NpcState[] {
       lastRemark:
         'Handover queue is mostly quiet tonight. Keep an eye on ALRT-4018 on the VPN gateway.',
       paletteKey: 'marcus',
+      relationshipTier: 'teammate',
+      romanceOptIn: 'none',
     },
     {
       id: 'npc_elena',
@@ -80,6 +110,8 @@ export function createInitialNpcs(): NpcState[] {
       lastRemark:
         'I am finishing up the evening incident wrap-up until 01:30. Escalate confirmed threats to me anytime.',
       paletteKey: 'elena',
+      relationshipTier: 'acquaintance',
+      romanceOptIn: 'none',
     },
     {
       id: 'npc_devon',
@@ -104,6 +136,8 @@ export function createInitialNpcs(): NpcState[] {
       lastRemark:
         'Heading into the Server Vault for #CHG-219 failover checks. Ping me if VPN logs spike.',
       paletteKey: 'devon',
+      relationshipTier: 'acquaintance',
+      romanceOptIn: 'none',
     },
     {
       id: 'npc_priya',
@@ -128,6 +162,8 @@ export function createInitialNpcs(): NpcState[] {
       lastRemark:
         'Morning crew coming on duty — appreciate clean shift notes in Incidents.',
       paletteKey: 'priya',
+      relationshipTier: 'teammate',
+      romanceOptIn: 'none',
     },
   ];
 }
@@ -303,12 +339,13 @@ export function stepNpcSimulation(
   );
 
   // Arrival transition
-  if (shouldBeOnShift && npc.activity === 'off_duty') {
-    const path = findPath(ENTRANCE_SPOT, npc.deskPosition, officeNavGraph, OFFICE_COLLIDERS);
+  if (shouldBeOnShift && (npc.activity === 'off_duty' || npc.activity === 'departing')) {
+    const startPos = npc.activity === 'off_duty' ? ENTRANCE_SPOT : npc.position;
+    const path = findPath(startPos, npc.deskPosition, officeNavGraph, OFFICE_COLLIDERS);
     return {
       ...npc,
       onDuty: true,
-      position: { ...ENTRANCE_SPOT },
+      position: { ...startPos },
       activity: 'arriving',
       animState: 'walk',
       path,

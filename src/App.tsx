@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { Suspense, lazy, useEffect, useMemo } from 'react';
 import { OfficeViewport } from './components/OfficeViewport';
 import { OfficeAudioEngine } from './game/audio/audioEngine';
 import { useNightwatchStore } from './game/store';
@@ -13,8 +13,13 @@ import {
   WhiteboardModal,
 } from './ui/Modals';
 import { OfficeHud } from './ui/OfficeHud';
-import { SocWorkstationOverlay } from './ui/SocWorkstationOverlay';
 import { TitleScreen } from './ui/TitleScreen';
+
+const SocWorkstationOverlay = lazy(() =>
+  import('./ui/SocWorkstationOverlay').then((m) => ({
+    default: m.SocWorkstationOverlay,
+  })),
+);
 
 export default function App() {
   const phase = useNightwatchStore((s) => s.phase);
@@ -47,7 +52,17 @@ export default function App() {
     document.body.dataset.mode = playMode;
     document.documentElement.classList.toggle('ui-text-large', settings.uiTextScale === 'large');
     document.documentElement.classList.toggle('ui-high-contrast', settings.highContrastHud);
-  }, [phase, playMode, settings.uiTextScale, settings.highContrastHud]);
+    document.documentElement.classList.toggle(
+      'ui-reduced-motion',
+      settings.graphics.reducedMotion,
+    );
+  }, [
+    phase,
+    playMode,
+    settings.uiTextScale,
+    settings.highContrastHud,
+    settings.graphics.reducedMotion,
+  ]);
 
   // Support ?autostart=1 for automated inspection & instant desktop launch
   useEffect(() => {
@@ -78,7 +93,15 @@ export default function App() {
       )}
 
       {phase === 'playing' && playMode === 'soc' && (
-        <SocWorkstationOverlay audioEngine={audioEngine} />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-20 flex items-center justify-center bg-[#060910]/85 text-xs font-mono-tabular text-amber-300">
+              Loading SOC Workstation...
+            </div>
+          }
+        >
+          <SocWorkstationOverlay audioEngine={audioEngine} />
+        </Suspense>
       )}
 
       {/* Modals */}

@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BASE_REAL_SECONDS_PER_SIM_MINUTE,
+  REAL_SECONDS_PER_SIM_MINUTE,
   advanceClock,
   createInitialClock,
   formatCalendarDate,
   formatClockTime,
   getDaylightFactor,
+  getMinutesUntilNextNightShift,
+  getRealSecondsPerSimMinute,
   getShiftType,
+  hasReachedShiftEnd,
 } from './time/clock';
 import {
   advanceNeeds,
@@ -38,6 +43,12 @@ import {
   stepNpcSimulation,
 } from './npc/npcSimulation';
 import { findNearestInteraction } from './interactions/interactionSystem';
+import * as THREE from 'three';
+import {
+  NPC_PALETTES,
+  PLAYER_PALETTE,
+  createCharacterRig,
+} from './character/characterRig';
 import {
   addHypothesisToAlert,
   createInitialSocState,
@@ -46,6 +57,7 @@ import {
   findCorrelatedAlerts,
   generateIncidentReport,
   linkAlertToIncident,
+  pruneSocState,
   rollbackDefensiveResponse,
   setAlertClassification,
   stepSocSimulation,
@@ -72,8 +84,24 @@ import {
   applyShiftHandover,
   createInitialCareerState,
   evaluatePlayerPerformance,
+  getRankDef,
+  mapLegacyRankId,
+  pruneCareerState,
   stepCareerSimulation,
 } from './career/careerSimulation';
+import {
+  canUseShift5SupervisedAssist,
+  evaluateActionEvidenceEligibility,
+  evaluateEmergencySeniorAuthorization,
+  evaluateSeniorRollbackRequest,
+  resolveActionAuthority,
+  resolveToolAuthority,
+} from './desktop/authority';
+import {
+  createInitialDesktopState,
+  pruneDesktopState,
+  selectNextShiftArchetype,
+} from './desktop/desktopSimulation';
 import {
   createInitialOperationsState,
   delegateAlertToNpc,
@@ -98,15 +126,16 @@ import {
   adoptEnterpriseStrategyCharter,
   createInitialEndgameState,
   createNewGamePlusCarryover,
+  generateEndlessOperationsWave,
   issueMajorGovernanceBriefing,
   stepEndgameSimulation,
   updateSocManagementPolicy,
 } from './endgame/endgameSimulation';
+import { useNightwatchStore } from './store';
 import {
   CURRENT_SAVE_SCHEMA_VERSION,
   DEFAULT_SETTINGS,
   migrateSaveData,
-  normalizeSettings,
   parseImportedSave,
   serializeSaveForExport,
 } from '../persistence/saveSystem';
@@ -117,21 +146,9 @@ import {
   getAvailableNpcStoryBeat,
   stepAtmosphereSimulation,
 } from './atmosphere/atmosphereSimulation';
-import { evaluateAudioDirector } from './audio/audioDirector';
-import { OfficeAudioEngine } from './audio/audioEngine';
-import { NIGHTWATCH_AUDIO_MANIFEST } from './audio/audioManifest';
-import { DYNAMIC_EVENT_CATALOG } from './events/eventCatalog';
 import {
-  MAX_SIMULTANEOUS_EVENTS,
-  advanceEventChainForAction,
-  buildEventDirectorContext,
-  createInitialEventDirectorState,
-  isDefinitionEligible,
-  resolveDynamicEventChoice,
-  stepEventDirector,
-  triggerSpecificDynamicEvent,
-} from './events/eventDirector';
-import {
+  DEFAULT_RETENTION_LIMITS,
+  RetentionLimits,
   SaveGame,
   SaveGameV1,
   SaveGameV2,
@@ -487,7 +504,7 @@ test('save v10 export/import and v1..v9 -> v10 migrations normalize Phase 10 sta
     weather: createInitialWeatherState(1042),
     player: {
       name: 'Elena Cross',
-      roleTitle: 'Junior SOC Analyst',
+      roleTitle: 'SOC Intern',
       position: INITIAL_PLAYER_SPAWN.position,
       facing: INITIAL_PLAYER_SPAWN.facing,
       animState: 'idle',
@@ -504,8 +521,7 @@ test('save v10 export/import and v1..v9 -> v10 migrations normalize Phase 10 sta
     specializations: createInitialSpecializationsState(),
     endgame: createInitialEndgameState(),
     atmosphere: createInitialAtmosphereState(),
-    events: createInitialEventDirectorState(),
-    audioMood: 'Normal',
+    desktop: createInitialDesktopState('Elena Cross'),
     settings: DEFAULT_SETTINGS,
   };
 
@@ -513,11 +529,10 @@ test('save v10 export/import and v1..v9 -> v10 migrations normalize Phase 10 sta
   const restored = parseImportedSave(json);
   assert.equal(restored.player.name, 'Elena Cross');
   assert.equal(restored.schemaVersion, 10);
-  assert.equal(restored.audioMood, 'Normal');
   assert.equal(restored.npcs.length, 4);
   assert.equal(restored.soc.assets.length, sampleV10.soc.assets.length);
   assert.ok(Array.isArray(restored.soc.isolatedAssetIds));
-  assert.equal(restored.career.rankId, 'junior_analyst');
+  assert.equal(restored.career.rankId, 'soc_intern');
   assert.ok(restored.career.messages.length >= 2);
   assert.equal(restored.operations.teamProfiles.length, 4);
   assert.equal(restored.operations.projects.length, 4);
@@ -525,6 +540,8 @@ test('save v10 export/import and v1..v9 -> v10 migrations normalize Phase 10 sta
   assert.equal(restored.specializations.grcControls.length, 3);
   assert.equal(restored.endgame.strategies.length, 3);
   assert.equal(restored.atmosphere.mysteryClues.length, 3);
+  assert.ok(restored.desktop.files.some((f) => f.folder === '/Runbooks'));
+  assert.ok(restored.desktop.tickets.some((t) => t.id === 'CHG-219'));
   assert.equal(restored.settings.uiTextScale, 'normal');
 
   // Test v1 -> v10 migration
@@ -556,11 +573,12 @@ test('save v10 export/import and v1..v9 -> v10 migrations normalize Phase 10 sta
   const migratedV1 = migrateSaveData(legacyV1);
   assert.equal(migratedV1.schemaVersion, 10);
   assert.equal(migratedV1.npcs[0].trust, 81);
+  assert.equal(migratedV1.npcs[0].relationshipTier, 'confidant');
   assert.equal(migratedV1.operations.projects.length, 4);
   assert.equal(migratedV1.specializations.detectionRules.length, 4);
   assert.equal(migratedV1.endgame.ngPlusCycle, 0);
   assert.equal(migratedV1.atmosphere.optionalMysteryEnabled, true);
-  assert.equal(migratedV1.audioMood, 'Calm');
+  assert.ok(migratedV1.desktop.tickets.length >= 2);
   const migrated4018 = migratedV1.soc.alerts.find((a) => a.id === 'ALRT-4018');
   assert.equal(migrated4018?.status, 'Closed');
   assert.equal(migrated4018?.analystNote, 'Verified CHG-219');
@@ -649,18 +667,48 @@ test('save v10 export/import and v1..v9 -> v10 migrations normalize Phase 10 sta
   const migratedV8 = migrateSaveData(legacyV8);
   assert.equal(migratedV8.schemaVersion, 10);
   assert.equal(migratedV8.atmosphere.mysteryClues.length, 3);
+  assert.equal(migratedV8.settings.highContrastHud, false);
 
-  // Test v9 -> v10 migration
+  // Test v9 -> v10 migration with legacy ranks, completed projects, PIR/handover backfills
+  const pirSocRes = createIncidentFromAlert(sampleV10.soc, 'ALRT-4020', 'Elena Cross', 25, 1345);
+  const socWithPir = generateIncidentReport(
+    pirSocRes.soc,
+    pirSocRes.incident!.id,
+    'Elena Cross',
+    '23:10',
+  );
+  const hndRes = applyShiftHandover(
+    {
+      ...sampleV10.career,
+      rankId: 'director_of_cybersecurity' as unknown as SaveGameV9['career']['rankId'],
+    },
+    socWithPir,
+    sampleV10.npcs,
+    'Elena Cross',
+    1,
+    '06:00',
+    'Completed Shift #1 cleanly.',
+  );
   const legacyV9: SaveGameV9 = {
     ...legacyV8,
     schemaVersion: 9,
+    soc: socWithPir,
+    career: hndRes.career,
+    operations: {
+      ...sampleV10.operations,
+      projects: sampleV10.operations.projects.map((p, idx) =>
+        idx === 0 ? { ...p, status: 'Completed', progress: 100 } : p,
+      ),
+    },
     atmosphere: sampleV10.atmosphere,
   };
   const migratedV9 = migrateSaveData(legacyV9);
   assert.equal(migratedV9.schemaVersion, 10);
-  assert.equal(migratedV9.events.activeEvents.length, 0);
-  assert.equal(migratedV9.settings.audio.paranormalEventsEnabled, true);
-  assert.equal(migratedV9.settings.highContrastHud, false);
+  assert.equal(migratedV9.career.rankId, 'night_watch_lead');
+  assert.equal(migratedV9.player.roleTitle, 'Night Watch Lead');
+  assert.ok((migratedV9.career.completedUpgradeIds ?? []).includes('PRJ-01'));
+  assert.ok(migratedV9.desktop.files.some((f) => f.folder === '/Incident-Reports'));
+  assert.ok(migratedV9.desktop.files.some((f) => f.folder === '/Handovers'));
 });
 
 test('Phase 5 career messages, shift handover, evaluations, and promotions function coherently', () => {
@@ -668,7 +716,7 @@ test('Phase 5 career messages, shift handover, evaluations, and promotions funct
   let npcs = createInitialNpcs();
   let soc = createInitialSocState();
 
-  assert.equal(career.rankId, 'junior_analyst');
+  assert.equal(career.rankId, 'soc_intern');
   assert.ok(career.messages.some((m) => !m.read));
 
   // Reply to Devon's #CHG-219 message and confirm trust + IT Ops reputation increase
@@ -687,7 +735,7 @@ test('Phase 5 career messages, shift handover, evaluations, and promotions funct
   assert.equal(stepRes.newMessages.length, 1);
   assert.equal(stepRes.newMessages[0].category, 'Stakeholder');
 
-  // Generate a PIR report and complete a thorough shift handover -> eligible for promotion to SOC Analyst
+  // Generate a PIR report and complete a thorough shift handover
   const incRes = createIncidentFromAlert(soc, 'ALRT-4020', 'Alex Mercer', 25, 22 * 60 + 25);
   soc = incRes.soc;
   assert.ok(incRes.incident);
@@ -710,7 +758,7 @@ test('Phase 5 career messages, shift handover, evaluations, and promotions funct
   assert.equal(handoverRes.handover.qualityVerdict, 'Thorough');
   assert.ok(career.messages.some((m) => m.senderName === 'Priya Nair'));
 
-  // Boost dimensions to meet SOC Analyst threshold and run performance evaluation
+  // Boost dimensions and run performance evaluation at 2 completed shifts -> promoted to Junior SOC Analyst
   career = {
     ...career,
     dimensions: {
@@ -722,10 +770,12 @@ test('Phase 5 career messages, shift handover, evaluations, and promotions funct
       businessAwareness: 65,
     },
   };
-  const evalRes = evaluatePlayerPerformance(career, soc, npcs, 1, 2, '23:15');
-  assert.equal(evalRes.promotedTo, 'soc_analyst');
-  assert.equal(evalRes.career.rankId, 'soc_analyst');
-  assert.equal(evalRes.career.reviews.length, 1);
+  const evalShift1 = evaluatePlayerPerformance(career, soc, npcs, 1, 2, '23:15');
+  assert.equal(evalShift1.promotedTo, undefined);
+  const evalRes = evaluatePlayerPerformance(evalShift1.career, soc, npcs, 2, 3, '23:15', 2);
+  assert.equal(evalRes.promotedTo, 'junior_analyst');
+  assert.equal(evalRes.career.rankId, 'junior_analyst');
+  assert.equal(evalRes.career.reviews.length, 2);
 });
 
 test('Phase 6 team delegation, mentoring, multi-week security projects, budget trade-offs, and expansion', () => {
@@ -877,7 +927,7 @@ test('Phase 7 specialist tracks, hunting, forensics, detection tuning, threat in
 });
 
 test('Phase 8 executive ranks, expanded scenarios, management policy, governance, endless ops, and New Game+', () => {
-  assert.equal(CAREER_RANKS[CAREER_RANKS.length - 1].id, 'director_of_cybersecurity');
+  assert.equal(CAREER_RANKS[CAREER_RANKS.length - 1].id, 'night_watch_lead');
 
   let soc = createInitialSocState();
   // Step through 58 minutes so expanded Phase 8 scenarios spawn cleanly
@@ -1026,855 +1076,983 @@ test('Phase 9 East Wing navigation, Harbor Fog, atmosphere events, NPC story bea
   assert.equal(c3.atmosphere.mysteryResolved, true);
 });
 
-test('Phase 9.5 7-day continuous simulation verification across all subsystems and save persistence', () => {
-  const seed = 1998;
-  let clock = createInitialClock();
-  let weather = createInitialWeatherState(seed);
-  let needs = createInitialNeeds();
-  let npcs = createInitialNpcs();
-  let soc = createInitialSocState();
-  let career = createInitialCareerState('Alex Mercer');
-  let ops = createInitialOperationsState();
-  const specs = createInitialSpecializationsState();
-  let endgame = createInitialEndgameState();
-  let atmosphere = createInitialAtmosphereState(true);
-
-  // Activate a multi-shift security project (PRJ-01, $45k, 3 shifts) on Day 1
-  const prjStart = startSecurityProject(ops, npcs, career, 'PRJ-01', 'npc_elena', 1, '22:10');
-  assert.equal(prjStart.error, undefined);
-  ops = prjStart.ops;
-  career = prjStart.career;
-
-  const totalDays = 7;
-  const totalMinutesToSimulate = totalDays * 1440; // 10,080 sim minutes (Day 1 22:00 -> Day 8 22:00)
-  const stepMinutes = 1;
-
-  const observedWeather = new Set<string>();
-  const npcOnDutyDays = new Map<string, Set<number>>(npcs.map((n) => [n.id, new Set()]));
-  const npcOffDutyDays = new Map<string, Set<number>>(npcs.map((n) => [n.id, new Set()]));
-  let sawDaylightFull = false;
-  let sawNightDeep = false;
-  let shiftsHandedOver = 0;
-
-  for (let m = 1; m <= totalMinutesToSimulate; m += stepMinutes) {
-    const prevDay = clock.day;
-    clock = advanceClock(clock, stepMinutes);
-    const ts = formatClockTime(clock.minuteOfDay);
-
-    const daylight = getDaylightFactor(clock.minuteOfDay);
-    if (daylight === 1) sawDaylightFull = true;
-    if (daylight === 0) sawNightDeep = true;
-
-    weather = stepWeatherSimulation(weather, clock.totalMinutes, clock.minuteOfDay, seed);
-    observedWeather.add(weather.condition);
-    assert.ok(weather.intensity >= 0 && weather.intensity <= 1);
-    assert.ok(weather.windStrength >= 0 && weather.windStrength <= 1);
-    assert.ok(Number.isFinite(weather.temperatureC));
-
-    // Simulate realistic analyst self-care & shift cadence
-    const isResting = clock.minuteOfDay >= 6 * 60 + 30 && clock.minuteOfDay < 14 * 60;
-    needs = advanceNeeds(needs, stepMinutes, {
-      isWorkingAtSoc: !isResting,
-      isResting,
-      isBriskWalking: false,
-    });
-    if (needs.thirst >= 70) needs = applyWaterEffect(needs);
-    if (needs.hunger >= 70) needs = applySnackEffect(needs);
-    if (needs.bladder >= 75) needs = applyRestroomEffect(needs);
-    if (needs.energy <= 30) needs = applyShortRestEffect(needs, 0);
-
-    for (const val of Object.values(needs)) {
-      assert.ok(Number.isFinite(val) && val >= 0 && val <= 100, `need out of bounds: ${val}`);
-    }
-
-    const npcStep = stepAllNpcs(npcs, stepMinutes * 2.0, clock.minuteOfDay);
-    npcs = npcStep.npcs;
-    for (const npc of npcs) {
-      assert.ok(Number.isFinite(npc.position.x) && Number.isFinite(npc.position.z));
-      assert.ok(
-        npc.position.x >= WORLD_BOUNDS.minX &&
-          npc.position.x <= WORLD_BOUNDS.maxX &&
-          npc.position.z >= WORLD_BOUNDS.minZ &&
-          npc.position.z <= WORLD_BOUNDS.maxZ,
-        `${npc.id} left world bounds at day ${clock.day} ${ts}: (${npc.position.x}, ${npc.position.z})`,
-      );
-      if (npc.onDuty) npcOnDutyDays.get(npc.id)!.add(clock.day);
-      else npcOffDutyDays.get(npc.id)!.add(clock.day);
-    }
-
-    soc = stepSocSimulation(soc, clock.totalMinutes, clock.minuteOfDay, seed).soc;
-    career = stepCareerSimulation(career, soc, clock.totalMinutes, clock.day, clock.minuteOfDay).career;
-
-    // Close handled alerts periodically after Day 1 so Endless Ops waves continue cycling cleanly
-    if (m === 90) {
-      endgame = { ...endgame, endlessModeEnabled: true, lastEndlessWaveMinute: m };
-    }
-    if (m > 90 && m % 180 === 0) {
-      soc = {
-        ...soc,
-        alerts: soc.alerts.map((al) =>
-          al.status === 'New' || al.status === 'In Progress'
-            ? { ...al, status: 'Closed' as const }
-            : al,
-        ),
-      };
-    }
-
-    const opsStep = stepOperationsSimulation(
-      ops,
-      soc,
-      npcs,
-      career,
-      clock.totalMinutes,
-      clock.day,
-      ts,
-      clock.day > prevDay,
-    );
-    ops = opsStep.ops;
-    soc = opsStep.soc;
-    career = opsStep.career;
-
-    const endStep = stepEndgameSimulation(endgame, soc, clock.totalMinutes, ts, seed);
-    endgame = endStep.endgame;
-    soc = endStep.soc;
-
-    atmosphere = stepAtmosphereSimulation(
-      atmosphere,
-      npcs,
-      weather.condition,
-      clock.day,
-      clock.minuteOfDay,
-      ts,
-    ).atmosphere;
-
-    // Submit shift handover once per day at 05:50
-    if (clock.minuteOfDay === 5 * 60 + 50 && shiftsHandedOver < 7) {
-      const handover = applyShiftHandover(
-        career,
-        soc,
-        npcs,
-        'Alex Mercer',
-        clock.day,
-        ts,
-        'Completed overnight triage, verified #CHG-219 and endless watch queue cleanly.',
-      );
-      career = handover.career;
-      npcs = handover.npcs;
-      shiftsHandedOver++;
-    }
-
-    // Bounded history invariants at every tick
-    assert.ok(soc.events.length <= 180, `events exceeded cap: ${soc.events.length}`);
-    assert.ok(career.messages.length <= 40, `messages exceeded cap: ${career.messages.length}`);
-    assert.ok(
-      career.consequenceLog.length <= 60,
-      `consequenceLog exceeded cap: ${career.consequenceLog.length}`,
-    );
-    assert.ok(
-      atmosphere.eventLog.length <= 30,
-      `atmosphere eventLog exceeded cap: ${atmosphere.eventLog.length}`,
-    );
-  }
-
-  // Day 8 completion assertions
-  assert.equal(clock.day, 8);
-  assert.equal(clock.totalMinutes, totalMinutesToSimulate);
-  assert.equal(formatClockTime(clock.minuteOfDay), '22:00');
-  assert.equal(formatCalendarDate(clock.day), 'Mon · Nov 9');
-  assert.ok(sawDaylightFull && sawNightDeep, 'full 24h daylight cycle should occur');
-  assert.ok(observedWeather.size >= 3, 'multiple weather states should cycle across 7 days');
-
-  // All 4 NPCs should cycle on-duty and off-duty across the week
-  for (const npc of npcs) {
-    assert.ok(npcOnDutyDays.get(npc.id)!.size >= 6, `${npc.id} should work across the week`);
-    assert.ok(npcOffDutyDays.get(npc.id)!.size >= 6, `${npc.id} should go off duty across the week`);
-    assert.ok(npc.trust >= 0 && npc.trust <= 100);
-  }
-
-  // All 8 scripted scenarios + multi-day Endless Ops waves + both Enterprise Expansions + PRJ-01 completed
-  assert.ok(soc.alerts.some((a) => a.scenarioKey === 'oauth_consent_campaign'));
-  assert.ok(endgame.endlessWaveCount >= 20, `expected >= 20 endless waves, got ${endgame.endlessWaveCount}`);
-  assert.ok(ops.expansions.every((e) => e.triggered), 'both EXP-1 (Day 2) and EXP-2 (Day 4) should trigger');
-  assert.ok(soc.assets.some((a) => a.id === 'AST-ANL-GW01'));
-  assert.ok(soc.assets.some((a) => a.id === 'AST-FIN-API02'));
-  assert.equal(ops.projects.find((p) => p.id === 'PRJ-01')?.status, 'Completed');
-  assert.equal(shiftsHandedOver, 7);
-  assert.equal(atmosphere.triggeredEventIds.length, 5);
-  assert.ok(getAvailableBudgetK(ops.budget) >= 0);
-
-  for (const tp of ops.teamProfiles) {
-    assert.ok(tp.workload >= 0 && tp.workload <= 100);
-    assert.ok(tp.morale >= 0 && tp.morale <= 100);
-  }
-
-  // Save v10 export/import round-trip on 7-day state
-  const sevenDaySave: SaveGame = {
-    schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
-    slotId: 'slot_7day',
-    label: '7-Day Endurance Verification',
-    savedAtIso: '2026-12-16T23:00:00.000Z',
-    seed,
-    clock,
-    weather,
-    player: {
-      name: 'Alex Mercer',
-      roleTitle: 'SOC Team Lead',
-      position: INITIAL_PLAYER_SPAWN.position,
-      facing: INITIAL_PLAYER_SPAWN.facing,
-      animState: 'idle',
-      currentRoom: 'soc_floor',
-      seatedAtId: null,
-      needs,
-      caffeineCoffeesToday: 0,
-      shiftsCompleted: shiftsHandedOver,
-    },
-    npcs,
-    soc,
-    career,
-    operations: ops,
-    specializations: specs,
-    endgame,
-    atmosphere,
-    events: createInitialEventDirectorState(),
-    audioMood: 'Normal',
-    settings: DEFAULT_SETTINGS,
-  };
-
-  const exportedJson = serializeSaveForExport(sevenDaySave);
-  const reimported = parseImportedSave(exportedJson);
-  assert.equal(reimported.schemaVersion, 10);
-  assert.equal(reimported.clock.day, 8);
-  assert.equal(reimported.clock.totalMinutes, totalMinutesToSimulate);
-  assert.equal(reimported.endgame.endlessWaveCount, endgame.endlessWaveCount);
-  assert.equal(reimported.career.handovers.length, 7);
-  assert.ok(reimported.soc.assets.some((a) => a.id === 'AST-FIN-API02'));
+test('Phase 9.5 calendar month and year rollover formats accurately across Nov -> Dec -> Jan', () => {
+  assert.equal(formatCalendarDate(1), 'Mon · Nov 2');
+  assert.equal(formatCalendarDate(2), 'Tue · Nov 3');
+  assert.equal(formatCalendarDate(29), 'Mon · Nov 30');
+  assert.equal(formatCalendarDate(30), 'Tue · Dec 1');
+  assert.equal(formatCalendarDate(60), 'Thu · Dec 31');
+  assert.equal(formatCalendarDate(61), 'Fri · Jan 1');
+  assert.equal(getMinutesUntilNextNightShift(6 * 60), 16 * 60);
+  assert.equal(getMinutesUntilNextNightShift(22 * 60), 24 * 60);
 });
 
-// ===========================================================================
-// PHASE 10 VERIFICATION TESTS (14 ACCEPTANCE CHECKS)
-// ===========================================================================
+test('Phase 9.5 full 7-day shift lifecycle, midnight separation, handovers, recovery, NPC routines, saves, and endless ops', () => {
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('Alex Mercer');
 
-test('Phase 10 (1-5): Adaptive Audio transitions Calm -> Normal/Busy -> Tension/Critical -> Horror (strictly paranormal-gated) -> Relief', () => {
-  const weather = createInitialWeatherState(1998);
-  const quietNpcs = createInitialNpcs().map((n, i) => ({
-    ...n,
-    onDuty: i === 0,
-    activity: i === 0 ? ('working' as const) : ('off_duty' as const),
+  // Helper to advance store clock in deterministic 5-minute real-tick steps
+  const advanceStoreMinutes = (minutes: number) => {
+    const stepMins = 5;
+    const steps = Math.floor(minutes / stepMins);
+    const rem = minutes - steps * stepMins;
+    const dtFor = (m: number) => (m * REAL_SECONDS_PER_SIM_MINUTE) / store.getState().clock.speedMultiplier;
+    for (let i = 0; i < steps; i++) {
+      store.getState().stepSimulationTick(dtFor(stepMins));
+    }
+    if (rem > 0) {
+      store.getState().stepSimulationTick(dtFor(rem));
+    }
+  };
+
+  // 1. Speed multiplier unpauses paused clock
+  store.getState().toggleClockPause();
+  assert.equal(store.getState().clock.paused, true);
+  store.getState().setSpeedMultiplier(2);
+  assert.equal(store.getState().clock.paused, false);
+  assert.equal(store.getState().clock.speedMultiplier, 2);
+
+  // Use coffee / mentor before midnight so we can verify midnight daily resets
+  store.setState((s) => ({
+    player: { ...s.player, caffeineCoffeesToday: 2 },
+    npcs: s.npcs.map((n) => (n.id === 'npc_marcus' ? { ...n, coffeeCount: 3 } : n)),
   }));
-  const cleanSoc = {
-    ...createInitialSocState(),
-    alerts: [],
-    incidents: [],
-  };
-  const emptyEvents = createInitialEventDirectorState();
-
-  // 1. Peaceful period -> Calm (even at night!)
-  const calmSnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 120,
-    playerRoom: 'soc_floor',
-    weather,
-    npcs: quietNpcs,
-    soc: cleanSoc,
-    events: emptyEvents,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  assert.equal(calmSnap.mood, 'Calm');
-  assert.equal(calmSnap.layerTargets.horrorDrone, 0);
-
-  // 2. Active staff / SOC work -> Normal & Busy
-  const fullNpcs = createInitialNpcs().map((n) => ({ ...n, onDuty: true, activity: 'working' as const }));
-  const normalSnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'soc',
-    totalMinutes: 180,
-    playerRoom: 'soc_floor',
-    weather,
-    npcs: fullNpcs,
-    soc: cleanSoc,
-    events: emptyEvents,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  assert.equal(normalSnap.mood, 'Normal');
-
-  const busySoc = createInitialSocState(); // 3+ open alerts
-  const busySnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'soc',
-    totalMinutes: 185,
-    playerRoom: 'soc_floor',
-    weather,
-    npcs: fullNpcs,
-    soc: busySoc,
-    events: emptyEvents,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  assert.equal(busySnap.mood, 'Busy');
-
-  // 3. Tension during active incident / power outage, Critical during fire alarm
-  const outageEvents = {
-    ...emptyEvents,
-    activeEffects: { ...emptyEvents.activeEffects, powerOutageUntilMin: 240 },
-  };
-  const tensionSnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 200,
-    playerRoom: 'corridor',
-    weather,
-    npcs: fullNpcs,
-    soc: cleanSoc,
-    events: outageEvents,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  assert.equal(tensionSnap.mood, 'Tension');
-  assert.equal(tensionSnap.environmentModifiers.powerOutage, true);
-
-  const fireEvents = {
-    ...emptyEvents,
-    activeEffects: { ...emptyEvents.activeEffects, fireAlarmUntilMin: 240 },
-  };
-  const criticalSnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 205,
-    playerRoom: 'corridor',
-    weather,
-    npcs: fullNpcs,
-    soc: cleanSoc,
-    events: fireEvents,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: true,
-    hasWarningBanner: true,
-  });
-  assert.equal(criticalSnap.mood, 'Critical');
-  assert.equal(criticalSnap.duckingActive, true);
-  assert.ok(criticalSnap.layerTargets.music <= 0.1, 'Fire alarm should duck ambient music');
-
-  // 4. Horror mood ONLY triggers for active paranormal events (never mere nighttime)
-  const career = createInitialCareerState('Alex Mercer');
-  const ops = createInitialOperationsState();
-  const needs = createInitialNeeds();
-  const ctx = buildEventDirectorContext({
-    day: 2,
-    minuteOfDay: 120,
-    totalMinutes: 1560,
-    weatherCondition: 'Clear',
-    npcs: quietNpcs,
-    operations: ops,
-    playerNeeds: needs,
-    playerRoom: 'server_room',
-    soc: cleanSoc,
-    career,
-    paranormalEventsEnabled: true,
-    seed: 1998,
-  });
-  const paraTrigger = triggerSpecificDynamicEvent(emptyEvents, 'evt_para_server_noise', ctx);
-  assert.ok(paraTrigger.triggeredEvent);
-  const horrorSnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 1562,
-    playerRoom: 'server_room',
-    weather,
-    npcs: quietNpcs,
-    soc: cleanSoc,
-    events: paraTrigger.director,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  assert.equal(horrorSnap.mood, 'Horror');
-  assert.ok(horrorSnap.layerTargets.horrorDrone > 0);
-  assert.ok(horrorSnap.layerTargets.officeRoomTone < 0.15, 'Horror audio drops room tone low');
-
-  // 5. Resolving paranormal / crisis transitions into Relief mood
-  let chainState = paraTrigger.director;
-  chainState = stepEventDirector(chainState, { ...ctx, totalMinutes: ctx.totalMinutes + 6 }).director;
-  chainState = stepEventDirector(chainState, { ...ctx, totalMinutes: ctx.totalMinutes + 14 }).director;
-  chainState = advanceEventChainForAction(chainState, 'room:server_room', ctx).director;
-  chainState = advanceEventChainForAction(chainState, 'interact:server_terminal', ctx).director;
-  const activeEv = chainState.activeEvents[0];
-  assert.equal(activeEv.currentStageIndex, 5);
-  const resolved = resolveDynamicEventChoice(
-    chainState,
-    activeEv.instanceId,
-    activeEv.pendingChoices[0].id,
-    ctx,
-    career,
-    quietNpcs,
-    ops,
-    needs,
-  );
-  assert.equal(resolved.wasCrisisOrHorror, true);
-  const reliefSnap = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 1565,
-    playerRoom: 'soc_floor',
-    weather,
-    npcs: quietNpcs,
-    soc: cleanSoc,
-    events: resolved.director,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  assert.equal(reliefSnap.mood, 'Relief');
-});
-
-test('Phase 10 (6-7): Environmental spatial audio (windows, server vault, rain) & NPC occupancy scaling', () => {
-  const stormWeather = {
-    ...createInitialWeatherState(1998),
-    condition: 'Thunderstorm' as const,
-    intensity: 0.9,
-    windStrength: 0.85,
-  };
-  const soc = createInitialSocState();
-  const events = createInitialEventDirectorState();
-  const oneNpc = createInitialNpcs().map((n, i) => ({
-    ...n,
-    onDuty: i === 0,
-    activity: i === 0 ? ('working' as const) : ('off_duty' as const),
-  }));
-  const allNpcs = createInitialNpcs().map((n) => ({
-    ...n,
-    onDuty: true,
-    activity: 'working' as const,
-  }));
-
-  const corridorStorm = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 100,
-    playerRoom: 'corridor',
-    weather: stormWeather,
-    npcs: oneNpc,
-    soc,
-    events,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-  const serverStorm = evaluateAudioDirector({
-    phase: 'playing',
-    playMode: 'office',
-    totalMinutes: 100,
-    playerRoom: 'server_room',
-    weather: stormWeather,
-    npcs: allNpcs,
-    soc,
-    events,
-    settings: DEFAULT_SETTINGS.audio,
-    dialogueOpen: false,
-    hasWarningBanner: false,
-  });
-
-  assert.ok(
-    corridorStorm.layerTargets.rain > serverStorm.layerTargets.rain,
-    'Rain near windows (corridor) should be louder than interior server vault',
-  );
-  assert.ok(
-    serverStorm.layerTargets.serverHum > corridorStorm.layerTargets.serverHum,
-    'Server rack hum should be louder inside the server room',
-  );
-  assert.ok(
-    serverStorm.environmentModifiers.occupancyFactor > corridorStorm.environmentModifiers.occupancyFactor,
-    'Occupancy factor scales with on-duty NPC count',
-  );
-  assert.ok(
-    serverStorm.layerTargets.officeRoomTone > corridorStorm.layerTargets.officeRoomTone,
-    'Room tone scales up when more colleagues are on duty',
-  );
-});
-
-test('Phase 10 (8-10): Audio settings persistence, save v10 mood restoration & paranormal toggle isolation', () => {
-  const normalized = normalizeSettings({
-    audio: {
-      muted: false,
-      masterVolume: 0.8,
-      ambienceVolume: 0.6,
-      musicVolume: 0.35,
-      sfxVolume: 0.9,
-      adaptiveAudioEnabled: false,
-      environmentalAudioEnabled: false,
-      paranormalEventsEnabled: false,
-      horrorIntensity: 0.2,
-    },
-  });
-  assert.equal(normalized.audio.musicVolume, 0.35);
-  assert.equal(normalized.audio.adaptiveAudioEnabled, false);
-  assert.equal(normalized.audio.paranormalEventsEnabled, false);
-  assert.equal(normalized.audio.horrorIntensity, 0.2);
-
-  // Paranormal disabled blocks paranormal triggers while allowing normal office events
-  const weather = createInitialWeatherState(1998);
-  const npcs = createInitialNpcs();
-  const soc = createInitialSocState();
-  const career = createInitialCareerState();
-  const ops = createInitialOperationsState();
-  const needs = createInitialNeeds();
-  const disabledCtx = buildEventDirectorContext({
-    day: 3,
-    minuteOfDay: 120,
-    totalMinutes: 3000,
-    weatherCondition: weather.condition,
-    npcs,
-    operations: ops,
-    playerNeeds: needs,
-    playerRoom: 'server_room',
-    soc,
-    career,
-    paranormalEventsEnabled: false,
-    seed: 1998,
-  });
-
-  const director = createInitialEventDirectorState();
-  const blockedPara = triggerSpecificDynamicEvent(director, 'evt_para_server_noise', disabledCtx);
-  assert.equal(blockedPara.triggeredEvent, undefined);
-  const normalDaily = triggerSpecificDynamicEvent(director, 'evt_coffee_malfunction', disabledCtx);
-  assert.ok(normalDaily.triggeredEvent, 'Normal office events must still trigger when paranormal is disabled');
-
-  // Verify Save v10 preserves active EventDirector state & audioMood
-  const savePayload: SaveGame = {
-    schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
-    slotId: 'slot_audio',
-    label: 'Phase 10 Restore',
-    savedAtIso: '2026-12-16T23:45:00.000Z',
-    seed: 5511,
-    clock: createInitialClock(),
-    weather,
-    player: {
-      name: 'Alex Mercer',
-      roleTitle: 'SOC Analyst',
-      position: INITIAL_PLAYER_SPAWN.position,
-      facing: INITIAL_PLAYER_SPAWN.facing,
-      animState: 'idle',
-      currentRoom: 'soc_floor',
-      seatedAtId: null,
-      needs,
-      caffeineCoffeesToday: 0,
-      shiftsCompleted: 2,
-    },
-    npcs,
-    soc,
-    career,
-    operations: ops,
-    specializations: createInitialSpecializationsState(),
-    endgame: createInitialEndgameState(),
-    atmosphere: createInitialAtmosphereState(),
-    events: normalDaily.director,
-    audioMood: 'Tension',
-    settings: normalized,
-  };
-  const restored = parseImportedSave(serializeSaveForExport(savePayload));
-  assert.equal(restored.audioMood, 'Tension');
-  assert.equal(restored.events.activeEvents.length, 1);
-  assert.equal(restored.settings.audio.paranormalEventsEnabled, false);
-});
-
-test('Phase 10 (11-12): 5-stage Event Chain progression, concealed explanations, cooldowns, anti-repetition, and max simultaneous cap', () => {
-  const weather = createInitialWeatherState(1998);
-  const npcs = createInitialNpcs();
-  const soc = createInitialSocState();
-  const career = createInitialCareerState();
-  const ops = createInitialOperationsState();
-  const needs = createInitialNeeds();
-  const ctx = buildEventDirectorContext({
-    day: 2,
-    minuteOfDay: 140,
-    totalMinutes: 1600,
-    weatherCondition: weather.condition,
-    npcs,
-    operations: ops,
-    playerNeeds: needs,
-    playerRoom: 'soc_floor',
-    soc,
-    career,
-    paranormalEventsEnabled: true,
-    seed: 4242,
-  });
-
-  // Trigger 5-stage server room acoustic anomaly (Stage 1 -> timed Stage 2 -> timed Stage 3 -> room:server_room Stage 4 -> interact:server_terminal Stage 5)
-  const t1 = triggerSpecificDynamicEvent(createInitialEventDirectorState(), 'evt_para_server_noise', ctx);
-  assert.equal(t1.director.activeEvents[0].totalStages, 5);
-  assert.equal(t1.director.journal[0].discoveredExplanation, undefined, 'Explanation must stay hidden before resolution');
-
-  let dir = t1.director;
-  dir = stepEventDirector(dir, { ...ctx, totalMinutes: ctx.totalMinutes + 6 }).director;
-  assert.equal(dir.activeEvents[0].currentStageIndex, 2);
-  dir = stepEventDirector(dir, { ...ctx, totalMinutes: ctx.totalMinutes + 14 }).director;
-  assert.equal(dir.activeEvents[0].currentStageIndex, 3);
-  dir = advanceEventChainForAction(dir, 'room:server_room', ctx).director;
-  assert.equal(dir.activeEvents[0].currentStageIndex, 4);
-  dir = advanceEventChainForAction(dir, 'interact:server_terminal', ctx).director;
-  assert.equal(dir.activeEvents[0].currentStageIndex, 5);
-
-  const resolveRes = resolveDynamicEventChoice(
-    dir,
-    dir.activeEvents[0].instanceId,
-    'leave_unexplained',
-    ctx,
-    career,
-    npcs,
-    ops,
-    needs,
-  );
-  assert.equal(resolveRes.director.activeEvents.length, 0);
-  assert.equal(resolveRes.director.journal[0].discoveryStatus, 'Unexplained');
-  assert.ok(resolveRes.director.journal[0].discoveredExplanation, 'Resolved/Unexplained event reveals explanation');
-
-  // Cooldown + anti-repetition check
-  const serverDef = DYNAMIC_EVENT_CATALOG.find((d) => d.id === 'evt_para_server_noise')!;
+  store.getState().mentorNpc('npc_marcus');
   assert.equal(
-    isDefinitionEligible(serverDef, resolveRes.director, ctx),
-    false,
-    'Recently triggered/cooldown event cannot immediately re-trigger',
+    store.getState().operations.teamProfiles.find((p) => p.npcId === 'npc_marcus')?.mentoredToday,
+    true,
   );
 
-  // Max simultaneous events <= MAX_SIMULTANEOUS_EVENTS (2)
-  let multi = createInitialEventDirectorState();
-  multi = triggerSpecificDynamicEvent(multi, 'evt_coffee_malfunction', ctx).director;
-  multi = triggerSpecificDynamicEvent(multi, 'evt_employees_arguing', ctx).director;
-  assert.equal(multi.activeEvents.length, MAX_SIMULTANEOUS_EVENTS);
-  for (let m = 1; m <= 12; m++) {
-    const stepped = stepEventDirector(multi, { ...ctx, totalMinutes: ctx.totalMinutes + m * 15 });
-    multi = stepped.director;
-    assert.ok(multi.activeEvents.length <= MAX_SIMULTANEOUS_EVENTS);
+  // 2. Midnight transition (22:00 Day 1 -> 01:00 Day 2): stays Shift #1, daily resets run, no premature Shift #2 milestones
+  advanceStoreMinutes(180);
+  {
+    const s = store.getState();
+    assert.equal(s.clock.day, 2);
+    assert.equal(formatClockTime(s.clock.minuteOfDay), '01:00');
+    assert.equal(s.career.currentShiftIndex, 1);
+    assert.equal(s.career.currentShiftStartDay, 1);
+    assert.equal(s.career.lastDailyResetDay, 2);
+    assert.equal(s.player.caffeineCoffeesToday, 0, 'caffeine count resets at calendar midnight');
+    assert.equal(
+      s.npcs.find((n) => n.id === 'npc_marcus')?.coffeeCount,
+      0,
+      'NPC coffee count resets at midnight',
+    );
+    assert.equal(
+      s.operations.teamProfiles.find((p) => p.npcId === 'npc_marcus')?.mentoredToday,
+      false,
+      'mentoredToday resets at calendar midnight',
+    );
+    assert.equal(
+      s.career.triggeredStoryKeys.includes('story_day2_director'),
+      false,
+      'Director Shift #2 milestone must NOT fire at midnight Day 1 -> Day 2',
+    );
+    assert.equal(
+      s.operations.expansions.some((e) => e.id === 'EXP-1' && e.triggered),
+      false,
+      'EXP-1 expansion must NOT fire at midnight Day 1 -> Day 2',
+    );
+    assert.equal(
+      hasReachedShiftEnd(s.clock, s.career.currentShiftStartDay, s.career.currentShiftStartTotalMinutes),
+      false,
+    );
+  }
+
+  // Save/load mid-Shift #1 (Day 2 01:00)
+  const snapShift1 = store.getState().buildSaveSnapshot('slot_s1', 'Mid Shift 1');
+  const roundTripShift1 = parseImportedSave(serializeSaveForExport(snapShift1));
+  assert.equal(roundTripShift1.clock.day, 2);
+  assert.equal(roundTripShift1.career.currentShiftIndex, 1);
+  store.getState().applyLoadedSave(roundTripShift1);
+  assert.equal(store.getState().career.currentShiftIndex, 1);
+
+  // 3. Advance to 05:55 (still not due), then to 06:00 -> shift-end detected & reminder banner fires once
+  advanceStoreMinutes(295); // 05:55
+  assert.equal(
+    hasReachedShiftEnd(
+      store.getState().clock,
+      store.getState().career.currentShiftStartDay,
+      store.getState().career.currentShiftStartTotalMinutes,
+    ),
+    false,
+  );
+  advanceStoreMinutes(5); // 06:00 Day 2
+  {
+    const s = store.getState();
+    assert.equal(s.clock.day, 2);
+    assert.equal(formatClockTime(s.clock.minuteOfDay), '06:00');
+    assert.equal(
+      hasReachedShiftEnd(s.clock, s.career.currentShiftStartDay, s.career.currentShiftStartTotalMinutes),
+      true,
+    );
+    assert.equal(s.career.shiftEndReminderShownForShift, 1);
+    assert.ok(s.feedbackBanner?.text.includes('06:00 Shift #1 complete'));
+  }
+  advanceStoreMinutes(5); // 06:05 Day 2
+
+  // Triage & close Shift #1 alerts before handing over (so Shift #2 queue starts under cap)
+  store.setState((s) => ({
+    soc: {
+      ...s.soc,
+      alerts: s.soc.alerts.map((a) => ({ ...a, status: 'Closed' as const })),
+    },
+  }));
+
+  // Increase Marcus's workload and lower morale before handover to test passive daytime recovery
+  store.setState((s) => ({
+    operations: {
+      ...s.operations,
+      teamProfiles: s.operations.teamProfiles.map((tp) =>
+        tp.npcId === 'npc_marcus' ? { ...tp, workload: 78, morale: 64 } : tp,
+      ),
+    },
+  }));
+
+  // 4. Complete Shift #1 handover at 06:05 Day 2 -> catches up to 22:00 Day 2, begins Shift #2
+  store
+    .getState()
+    .completeShiftHandover('Completed Shift #1 review, verified #CHG-219, and closed open triage queue.');
+  {
+    const s = store.getState();
+    assert.equal(s.clock.day, 2, '06:05 Day 2 handover must advance to 22:00 on Day 2 (not skip a day)');
+    assert.equal(formatClockTime(s.clock.minuteOfDay), '22:00');
+    assert.equal(s.career.currentShiftIndex, 2);
+    assert.equal(s.career.currentShiftStartDay, 2);
+    assert.equal(s.player.shiftsCompleted, 1);
+    assert.equal(s.career.handovers[0].shiftIndex, 1);
+    assert.equal(s.career.handovers[0].day, 2);
+
+    const priyaReply = s.career.messages.find((m) => m.subject.includes('Shift #1 Handover'));
+    assert.equal(priyaReply?.day, 2);
+    assert.equal(priyaReply?.timestamp, '06:15');
+
+    assert.equal(s.career.calendar.find((c) => c.id === 'cal-d1-shift')?.completed, true);
+    assert.equal(s.career.calendar.find((c) => c.id === 'cal-d2-shift')?.completed, false);
+    assert.ok(s.career.triggeredStoryKeys.includes('story_day2_director'));
+    assert.ok(s.operations.expansions.some((e) => e.id === 'EXP-1' && e.triggered));
+
+    const marcusProfile = s.operations.teamProfiles.find((tp) => tp.npcId === 'npc_marcus')!;
+    assert.ok(marcusProfile.workload < 78, 'off-duty catch-up should passively reduce workload');
+    assert.ok(marcusProfile.morale > 64, 'off-duty catch-up should passively recover morale');
+
+    // NPC start-of-shift positioning check
+    const priya = s.npcs.find((n) => n.id === 'npc_priya')!;
+    const devon = s.npcs.find((n) => n.id === 'npc_devon')!;
+    const marcus = s.npcs.find((n) => n.id === 'npc_marcus')!;
+    assert.equal(priya.onDuty, false);
+    assert.equal(priya.activity, 'off_duty');
+    assert.deepEqual(priya.position, ENTRANCE_SPOT);
+    assert.equal(devon.onDuty, false);
+    assert.equal(devon.activity, 'off_duty');
+    assert.deepEqual(devon.position, ENTRANCE_SPOT);
+    assert.equal(marcus.onDuty, true);
+    assert.equal(marcus.activity, 'working');
+  }
+
+  // Verify daytime NPC arrival/departure transitions cleanly via stepAllNpcs across 24h
+  {
+    let npcs = store.getState().npcs;
+    const priyaArrives = stepAllNpcs(npcs, 1.0, 6 * 60 + 5); // 06:05
+    npcs = priyaArrives.npcs;
+    assert.equal(npcs.find((n) => n.id === 'npc_priya')?.onDuty, true);
+    assert.equal(npcs.find((n) => n.id === 'npc_priya')?.activity, 'arriving');
+    assert.equal(npcs.find((n) => n.id === 'npc_marcus')?.activity, 'departing');
+    assert.equal(npcs.find((n) => n.id === 'npc_elena')?.activity, 'departing');
+
+    // Let Marcus & Elena walk out the entrance (20 sim seconds = 10 sim mins)
+    npcs = stepAllNpcs(npcs, 20.0, 6 * 60 + 15).npcs;
+    assert.equal(npcs.find((n) => n.id === 'npc_marcus')?.onDuty, false);
+    assert.equal(npcs.find((n) => n.id === 'npc_marcus')?.activity, 'off_duty');
+    assert.equal(npcs.find((n) => n.id === 'npc_elena')?.onDuty, false);
+    assert.equal(npcs.find((n) => n.id === 'npc_elena')?.activity, 'off_duty');
+
+    const priyaDeparts = stepAllNpcs(npcs, 1.0, 15 * 60 + 15); // 15:15
+    npcs = priyaDeparts.npcs;
+    assert.equal(npcs.find((n) => n.id === 'npc_priya')?.activity, 'departing');
+
+    const elenaArrives = stepAllNpcs(npcs, 1.0, 15 * 60 + 30); // 15:30
+    npcs = elenaArrives.npcs;
+    assert.equal(npcs.find((n) => n.id === 'npc_elena')?.onDuty, true);
+    assert.equal(npcs.find((n) => n.id === 'npc_elena')?.activity, 'arriving');
+  }
+
+  // 5. Simulate Shifts #2 through #7+ (reaching Day 8) with SOC progression, atmosphere recurrence, and mid-shift saves
+  let shift3SaveJson: string | null = null;
+  let shift7SaveJson: string | null = null;
+  const openCountBeforeShift2Alerts = store.getState().soc.alerts.filter((a) => a.status !== 'Closed').length;
+
+  for (let shiftIdx = 2; shiftIdx <= 7; shiftIdx++) {
+    // Advance 25 min into shift -> multi-day scenario slot 0 triggers at +15m, atmosphere events recur nightly
+    advanceStoreMinutes(25);
+    if (shiftIdx === 2) {
+      const openNow = store.getState().soc.alerts.filter((a) => a.status !== 'Closed').length;
+      assert.ok(
+        openNow > openCountBeforeShift2Alerts || store.getState().soc.alerts.some((a) => a.correlationId.startsWith('CORR-SHIFT-2')),
+        'Shift #2 should generate multi-day SOC alert progression',
+      );
+    }
+
+    // Close Shift alerts cleanly so queue cap stays clear across 7 shifts
+    store.setState((s) => ({
+      soc: {
+        ...s.soc,
+        alerts: s.soc.alerts.map((a) => (a.status === 'New' ? { ...a, status: 'Closed' as const } : a)),
+      },
+    }));
+
+    // Advance past midnight into 02:30 (crosses midnight during the shift)
+    advanceStoreMinutes(245); // 22:25 -> 02:30 next calendar day
+    assert.equal(store.getState().career.currentShiftIndex, shiftIdx);
+    assert.equal(store.getState().clock.day, shiftIdx + 1);
+    assert.equal(store.getState().career.lastDailyResetDay, shiftIdx + 1);
+
+    if (shiftIdx === 3) {
+      shift3SaveJson = serializeSaveForExport(
+        store.getState().buildSaveSnapshot('slot_s3', 'Mid Shift 3'),
+      );
+    }
+    if (shiftIdx === 7) {
+      shift7SaveJson = serializeSaveForExport(
+        store.getState().buildSaveSnapshot('slot_s7', 'Mid Shift 7'),
+      );
+    }
+
+    // Advance to 06:00 shift end
+    advanceStoreMinutes(210); // 02:30 -> 06:00
+    assert.equal(
+      hasReachedShiftEnd(
+        store.getState().clock,
+        store.getState().career.currentShiftStartDay,
+        store.getState().career.currentShiftStartTotalMinutes,
+      ),
+      true,
+    );
+    assert.equal(store.getState().career.shiftEndReminderShownForShift, shiftIdx);
+
+    // Hand over to next night shift at 22:00
+    store
+      .getState()
+      .completeShiftHandover(`Shift #${shiftIdx} completed with full telemetry verification and clean queue.`);
+  }
+
+  // After 7 full consecutive shifts, we should be at Shift #8 on Day 8 at 22:00
+  {
+    const s = store.getState();
+    assert.equal(s.clock.day, 8);
+    assert.equal(formatClockTime(s.clock.minuteOfDay), '22:00');
+    assert.equal(s.career.currentShiftIndex, 8);
+    assert.equal(s.player.shiftsCompleted, 7);
+    assert.equal(s.career.handovers.length, 7);
+
+    // Calendar expanded dynamically beyond Shift #4
+    assert.ok(s.career.calendar.some((c) => c.id === 'cal-s8-shift'));
+    assert.ok(s.career.calendar.some((c) => c.id === 'cal-s10-shift'));
+
+    // Multi-night atmosphere events recurred across multiple calendar days (not locked after Day 1)
+    const loggedDays = new Set(s.atmosphere.eventLog.map((e) => e.day));
+    assert.ok(loggedDays.size >= 4, `Atmosphere events should recur across multiple nights (saw ${loggedDays.size} days)`);
+
+    // Multi-day SOC alerts generated across multiple shifts
+    const shiftCorrAlerts = s.soc.alerts.filter((a) => a.correlationId.startsWith('CORR-SHIFT-'));
+    assert.ok(shiftCorrAlerts.length >= 6, 'Multi-day scenarios should fire across Shifts #2-#7');
+  }
+
+  // 6. Endless Operations compatibility on Day 8: newest telemetry event must be prepended at index 0
+  store.getState().toggleEndlessOperations(true);
+  store.getState().triggerEndlessWaveNow();
+  {
+    const s = store.getState();
+    assert.equal(s.endgame.endlessModeEnabled, true);
+    assert.equal(s.endgame.endlessWaveCount, 1);
+    assert.ok(s.soc.events[0].correlationId.startsWith('CORR-ENDLESS-1'));
+    assert.ok(s.soc.events[0].simMinute >= s.soc.events[1].simMinute);
+
+    // Also test direct generateEndlessOperationsWave ordering
+    const wave2 = generateEndlessOperationsWave(
+      s.endgame,
+      s.soc,
+      s.clock.totalMinutes + 30,
+      '22:30',
+      s.seed,
+    );
+    assert.ok(wave2.soc.events[0].correlationId.startsWith('CORR-ENDLESS-2'));
+    assert.ok(wave2.soc.events[0].simMinute >= wave2.soc.events[1].simMinute);
+  }
+
+  // 7. Save/load verification across Shift #3 and Shift #7 plus legacy v8 mid-shift save migration
+  assert.ok(shift3SaveJson && shift7SaveJson);
+  const loadedS3 = parseImportedSave(shift3SaveJson);
+  assert.equal(loadedS3.career.currentShiftIndex, 3);
+  assert.equal(loadedS3.clock.day, 4);
+  store.getState().applyLoadedSave(loadedS3);
+  assert.equal(store.getState().career.currentShiftIndex, 3);
+  assert.equal(store.getState().clock.day, 4);
+
+  const loadedS7 = parseImportedSave(shift7SaveJson);
+  assert.equal(loadedS7.career.currentShiftIndex, 7);
+  assert.equal(loadedS7.clock.day, 8);
+  store.getState().applyLoadedSave(loadedS7);
+  assert.equal(store.getState().career.currentShiftIndex, 7);
+  assert.equal(store.getState().clock.day, 8);
+
+  // Simulate legacy v8 save mid-Shift #3 lacking Phase 9.5 shift fields
+  const rawLegacyV8: Record<string, unknown> = JSON.parse(shift3SaveJson);
+  rawLegacyV8.schemaVersion = 8;
+  const legacyCareer = { ...(rawLegacyV8.career as Record<string, unknown>) };
+  delete legacyCareer.currentShiftIndex;
+  delete legacyCareer.currentShiftStartDay;
+  delete legacyCareer.currentShiftStartTotalMinutes;
+  delete legacyCareer.lastDailyResetDay;
+  delete legacyCareer.shiftEndReminderShownForShift;
+  rawLegacyV8.career = legacyCareer;
+  const migratedMidShift = migrateSaveData(rawLegacyV8);
+  assert.equal(migratedMidShift.schemaVersion, 10);
+  assert.equal(migratedMidShift.career.currentShiftIndex, 3);
+  assert.equal(migratedMidShift.career.currentShiftStartDay, 3);
+  assert.equal(migratedMidShift.career.lastDailyResetDay, 4);
+});
+
+test('Phase 9.6 rig disposal frees tracked geometries/materials across remount cycles without disposing shared textures', () => {
+  let sharedTextureDisposed = false;
+  const fakeSharedShadowTex = new THREE.Texture();
+  fakeSharedShadowTex.dispose = () => {
+    sharedTextureDisposed = true;
+  };
+
+  for (let mountCycle = 0; mountCycle < 10; mountCycle++) {
+    const rigs = [
+      createCharacterRig(PLAYER_PALETTE, fakeSharedShadowTex, true),
+      createCharacterRig(NPC_PALETTES.marcus, fakeSharedShadowTex, true),
+      createCharacterRig(NPC_PALETTES.elena, fakeSharedShadowTex, true),
+      createCharacterRig(NPC_PALETTES.devon, fakeSharedShadowTex, true),
+      createCharacterRig(NPC_PALETTES.priya, fakeSharedShadowTex, true),
+    ];
+
+    for (const rig of rigs) {
+      const countsBefore = rig.getTrackedResourceCounts();
+      assert.ok(countsBefore.geometries >= 14, 'rig should track all limb/body geometries');
+      assert.ok(countsBefore.materials >= 8, 'rig should track all rig materials');
+      rig.dispose();
+      const countsAfter = rig.getTrackedResourceCounts();
+      assert.equal(countsAfter.geometries, 0, 'dispose should clear tracked geometries');
+      assert.equal(countsAfter.materials, 0, 'dispose should clear tracked materials');
+      // Idempotent second dispose call should remain safe
+      rig.dispose();
+    }
+  }
+
+  assert.equal(
+    sharedTextureDisposed,
+    false,
+    'CharacterRig.dispose() must NOT dispose shared contactShadowTex owned by OfficeTextureSet',
+  );
+});
+
+test('Phase 9.6 async restroom/sofa transitions cancel safely on new career, save load, or title return', async () => {
+  const store = useNightwatchStore;
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  // 1. Trigger restroom transition, then interrupt immediately with startNewCareer
+  store.getState().startNewCareer('Original Analyst');
+  const firstStartSeed = store.getState().seed;
+  store.getState().syncLiveTransforms({
+    position: { x: 7.9, z: -4.2 },
+    facing: Math.PI / 2,
+    animState: 'idle',
+  });
+  store.getState().triggerActiveInteraction();
+  assert.equal(store.getState().transitionOverlayText, 'Using restroom...');
+
+  // Capture clean snapshot before interruption for step 2
+  const cleanSave = store.getState().buildSaveSnapshot('slot_async_test', 'Async Safety Save');
+
+  store.getState().startNewCareer('New Career Analyst');
+  assert.equal(store.getState().transitionOverlayText, null);
+  await delay(760);
+
+  assert.equal(store.getState().player.name, 'New Career Analyst');
+  assert.equal(store.getState().clock.totalMinutes, 0, 'stale restroom timeout must not advance clock on new career');
+  assert.ok(
+    !store.getState().feedbackBanner?.text.includes('Restroom break complete'),
+    'stale restroom banner must not fire into newly created career',
+  );
+
+  // 2. Trigger break_sofa transition, then interrupt with applyLoadedSave
+  store.getState().syncLiveTransforms({
+    position: { x: -5.8, z: 4.3 },
+    facing: -Math.PI / 2,
+    animState: 'idle',
+  });
+  store.getState().triggerActiveInteraction();
+  assert.equal(store.getState().transitionOverlayText, 'Resting on lounge sofa (15 min)...');
+
+  store.getState().applyLoadedSave({
+    ...cleanSave,
+    label: 'Restored Mid-Shift',
+    seed: firstStartSeed + 77,
+    clock: { ...cleanSave.clock, day: 3, minuteOfDay: 120, totalMinutes: 1620 },
+  });
+  assert.equal(store.getState().transitionOverlayText, null);
+  await delay(760);
+  assert.equal(
+    store.getState().clock.totalMinutes,
+    1620,
+    'stale break_sofa timeout must not mutate restored save clock',
+  );
+
+  // 3. Verify undisturbed break_sofa transition completes cleanly
+  store.getState().startNewCareer('Rest Test Analyst');
+  store.getState().syncLiveTransforms({
+    position: { x: -5.8, z: 4.3 },
+    facing: -Math.PI / 2,
+    animState: 'idle',
+  });
+  store.getState().triggerActiveInteraction();
+  assert.equal(store.getState().transitionOverlayText, 'Resting on lounge sofa (15 min)...');
+  await delay(780);
+  assert.equal(store.getState().transitionOverlayText, null);
+  assert.equal(store.getState().clock.totalMinutes, 15);
+  assert.ok(
+    store.getState().feedbackBanner?.text.includes('Short break complete'),
+    'undisturbed break_sofa should complete cleanly',
+  );
+
+  // 4. Verify title return cancels pending restroom timer
+  store.getState().syncLiveTransforms({
+    position: { x: 7.9, z: -4.2 },
+    facing: Math.PI / 2,
+    animState: 'idle',
+  });
+  store.getState().triggerActiveInteraction();
+  store.getState().setPhase('title');
+  await delay(760);
+  assert.equal(store.getState().phase, 'title');
+  assert.equal(store.getState().clock.totalMinutes, 15);
+});
+
+test('Phase 9.6 Endless Operations retention limits bound growth while preserving active work and historical stats', () => {
+  const customLimits: RetentionLimits = {
+    ...DEFAULT_RETENTION_LIMITS,
+    maxTelemetryEvents: 25,
+    maxClosedAlerts: 5,
+    maxClosedIncidents: 4,
+    maxPastCompletedCalendarEntries: 6,
+    maxHandovers: 5,
+    maxConsequenceLog: 8,
+    maxReviews: 4,
+    maxMessages: 6,
+    shiftScenarioKeyWindow: 2,
+  };
+
+  let soc = createInitialSocState();
+  let career = createInitialCareerState('Endless Analyst');
+  let endgame = createInitialEndgameState(0);
+  endgame = { ...endgame, endlessModeEnabled: true };
+  const npcs = createInitialNpcs();
+
+  // Keep one active open alert & one active Investigating incident with pinned evidence from shift 1
+  const openEvtId = soc.events[0].id;
+  soc = togglePinEvidenceOnAlert(soc, 'ALRT-4020', openEvtId, 'Endless Analyst', '22:05');
+  const activeIncRes = createIncidentFromAlert(soc, 'ALRT-4020', 'Endless Analyst', 10, 1330);
+  soc = activeIncRes.soc;
+  const activeIncId = activeIncRes.incident!.id;
+
+  // Simulate 16 endless shifts generating alerts, closed incidents w/ PIRs, events, handovers, consequences, shift keys
+  for (let wave = 1; wave <= 16; wave++) {
+    const simMin = wave * 480;
+    const waveRes = generateEndlessOperationsWave(endgame, soc, simMin, '23:10', 1998, wave);
+    endgame = waveRes.endgame;
+    soc = waveRes.soc;
+    const genAlertId = waveRes.generatedAlert.id;
+
+    // Create incident, write PIR, close incident & close alert on every wave
+    const incRes = createIncidentFromAlert(soc, genAlertId, 'Endless Analyst', simMin + 5, 1395);
+    soc = incRes.soc;
+    if (incRes.incident) {
+      soc = generateIncidentReport(soc, incRes.incident.id, 'Endless Analyst', '23:45', {
+        rootCause: `Wave #${wave} isolated anomaly`,
+        lessonsLearned: 'Verified continuous Endless Operations telemetry handling.',
+      });
+      soc = updateIncidentStatus(soc, incRes.incident.id, 'Closed', 'Endless Analyst', '23:50');
+    }
+    soc = transitionAlertStatus(soc, genAlertId, 'Closed', 'Endless Analyst', '23:50');
+    soc = {
+      ...soc,
+      triggeredStage2Keys: [...soc.triggeredStage2Keys, `shift_alert:s${wave}_0`],
+    };
+
+    const handoverRes = applyShiftHandover(
+      career,
+      soc,
+      npcs,
+      'Endless Analyst',
+      wave,
+      '06:00',
+      `Endless shift #${wave} complete with closed incident PIR and full handover verification.`,
+      360,
+    );
+    career = {
+      ...handoverRes.career,
+      currentShiftIndex: wave + 1,
+      currentShiftStartDay: wave + 1,
+    };
+    npcs.splice(0, npcs.length, ...handoverRes.npcs);
+  }
+
+  // Add Story-1 key to confirm non-shift keys are never pruned
+  soc = {
+    ...soc,
+    triggeredStage2Keys: ['finance_powershell', ...soc.triggeredStage2Keys],
+  };
+
+  const prunedSoc = pruneSocState(soc, 16, customLimits);
+  const prunedCareer = pruneCareerState(career, 16, customLimits);
+
+  // Verify bounded sizes
+  const closedAlertsRemaining = prunedSoc.alerts.filter((a) => a.status === 'Closed').length;
+  const closedIncRemaining = prunedSoc.incidents.filter((i) => i.status === 'Closed').length;
+  assert.equal(closedAlertsRemaining, 5);
+  assert.equal(closedIncRemaining, 4);
+  assert.ok(prunedSoc.events.length <= 32, 'telemetry events bounded with active evidence preserved');
+  assert.ok(prunedCareer.handovers.length <= 5, 'handovers capped at configured maxHandovers');
+  assert.ok(prunedCareer.consequenceLog.length <= 8, 'consequenceLog capped at maxConsequenceLog');
+  assert.ok(prunedCareer.messages.length <= 6, 'messages capped at maxMessages');
+
+  // Verify active alert, active incident, linked evidence, and Story-1 key were NEVER dropped
+  assert.ok(
+    prunedSoc.incidents.some((i) => i.id === activeIncId && i.status === 'Open'),
+    'active ongoing incident must never be pruned',
+  );
+  assert.ok(
+    prunedSoc.alerts.some((a) => a.id === 'ALRT-4020'),
+    'open/active-incident alert must never be pruned',
+  );
+  assert.ok(
+    prunedSoc.events.some((e) => e.id === openEvtId),
+    'pinned telemetry evidence for active incident must never be pruned',
+  );
+  assert.ok(
+    prunedSoc.triggeredStage2Keys.includes('finance_powershell'),
+    'Story-1 scenario keys must never be pruned',
+  );
+  assert.ok(
+    !prunedSoc.triggeredStage2Keys.includes('shift_alert:s1_0'),
+    'ancient shift_alert keys outside retention window should be pruned',
+  );
+  assert.ok(
+    prunedSoc.triggeredStage2Keys.includes('shift_alert:s16_0'),
+    'recent shift_alert keys must be retained',
+  );
+
+  // Verify historical cumulative career counts preserved for performance review evaluation
+  assert.equal(
+    closedAlertsRemaining + (prunedSoc.archivedClosedAlertsCount ?? 0),
+    soc.alerts.filter((a) => a.status === 'Closed').length + (soc.archivedClosedAlertsCount ?? 0),
+  );
+  assert.equal(
+    prunedSoc.incidents.filter((i) => Boolean(i.report)).length + (prunedSoc.archivedPirReportsCount ?? 0),
+    soc.incidents.filter((i) => Boolean(i.report)).length + (soc.archivedPirReportsCount ?? 0),
+  );
+  assert.equal(
+    prunedCareer.handovers.length + (prunedCareer.archivedHandoversCount ?? 0),
+    16,
+  );
+
+  // Verify evaluatePlayerPerformance still recognizes full PIR history even after closed incidents were pruned
+  const evalAfterPrune = evaluatePlayerPerformance(
+    prunedCareer,
+    prunedSoc,
+    npcs,
+    16,
+    16,
+    '23:30',
+    16,
+  );
+  assert.ok(evalAfterPrune.review.overallScore >= 60);
+});
+
+test('Phase 9.6 repeated save/load cycles preserve schema v9 integrity, archived stats, and large exports', () => {
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('Persistence Veteran');
+  store.getState().toggleEndlessOperations(true);
+
+  for (let cycle = 1; cycle <= 5; cycle++) {
+    store.getState().triggerEndlessWaveNow();
+    store.getState().stepSimulationTick(20);
+
+    const snapshot = store.getState().buildSaveSnapshot(`slot_cycle_${cycle}`, `Cycle ${cycle}`);
+    const exportedJson = serializeSaveForExport(snapshot);
+    const reimported = parseImportedSave(exportedJson);
+    assert.equal(reimported.schemaVersion, CURRENT_SAVE_SCHEMA_VERSION);
+    assert.equal(reimported.endgame.endlessWaveCount, cycle);
+    assert.equal(reimported.player.name, 'Persistence Veteran');
+
+    store.getState().applyLoadedSave(reimported);
+    assert.equal(store.getState().endgame.endlessWaveCount, cycle);
+    assert.equal(store.getState().transitionOverlayText, null);
+    assert.equal(store.getState().clock.paused, false);
   }
 });
 
-test('Phase 10 (13): OfficeAudioEngine & NIGHTWATCH_AUDIO_MANIFEST dispose cleanly with zero leaked nodes', () => {
-  assert.ok(NIGHTWATCH_AUDIO_MANIFEST.length >= 10);
-  for (const item of NIGHTWATCH_AUDIO_MANIFEST) {
-    assert.equal(item.sourceAndLicense, 'Original Web Audio Synthesis (Project Native)');
-    assert.ok(item.usage.length > 0);
+test('Phase 10.1 5-rank progression schedule, legacy rank mapping, and anti-deadlock ceilings', () => {
+  assert.equal(CAREER_RANKS.length, 5);
+  assert.deepEqual(
+    CAREER_RANKS.map((r) => r.id),
+    ['soc_intern', 'junior_analyst', 'soc_analyst', 'senior_analyst', 'night_watch_lead'],
+  );
+  assert.equal(mapLegacyRankId('ir_specialist'), 'senior_analyst');
+  assert.equal(mapLegacyRankId('director_of_cybersecurity'), 'night_watch_lead');
+  assert.equal(mapLegacyRankId('unknown_rank'), 'soc_intern');
+
+  const npcs = createInitialNpcs();
+  let soc = createInitialSocState();
+  // Create 3 PIR reports to test merit promotion schedule at shifts 2, 4, 7, 11
+  for (const alertId of ['ALRT-4018', 'ALRT-4019', 'ALRT-4020']) {
+    const incRes = createIncidentFromAlert(soc, alertId, 'Merit Analyst', 10, 1330);
+    soc = generateIncidentReport(incRes.soc, incRes.incident!.id, 'Merit Analyst', '23:00');
   }
 
-  let stoppedCount = 0;
-  let disconnectedCount = 0;
-  let closedCount = 0;
-  const mockGain = () => ({
-    gain: { value: 0, setTargetAtTime: () => {}, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
-    connect: () => {},
-    disconnect: () => {
-      disconnectedCount++;
+  let meritCareer = createInitialCareerState('Merit Analyst');
+  meritCareer = {
+    ...meritCareer,
+    dimensions: {
+      triageJudgment: 88,
+      evidenceHandling: 88,
+      responseAppropriateness: 88,
+      documentation: 88,
+      collaboration: 88,
+      businessAwareness: 88,
     },
-  });
-  const mockSource = () => ({
-    buffer: null as unknown,
-    loop: false,
-    type: 'sine' as OscillatorType,
-    frequency: { value: 0, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
-    connect: () => {},
-    disconnect: () => {
-      disconnectedCount++;
-    },
-    start: () => {},
-    stop: () => {
-      stoppedCount++;
-    },
-    onended: null as null | (() => void),
-  });
-
-  const origWindow = (globalThis as Record<string, unknown>).window;
-  (globalThis as Record<string, unknown>).window = {
-    AudioContext: class MockAudioContext {
-      sampleRate = 44100;
-      currentTime = 0;
-      state = 'running';
-      destination = {};
-      createDynamicsCompressor() {
-        return {
-          threshold: { value: 0 },
-          knee: { value: 0 },
-          ratio: { value: 0 },
-          attack: { value: 0 },
-          release: { value: 0 },
-          connect: () => {},
-        };
-      }
-      createGain() {
-        return mockGain();
-      }
-      createBiquadFilter() {
-        return {
-          type: 'lowpass',
-          frequency: { value: 0, setTargetAtTime: () => {} },
-          Q: { value: 0 },
-          connect: () => {},
-          disconnect: () => {},
-        };
-      }
-      createBuffer(_ch: number, len: number) {
-        return { getChannelData: () => new Float32Array(len) };
-      }
-      createBufferSource() {
-        return mockSource();
-      }
-      createOscillator() {
-        return mockSource();
-      }
-      resume() {
-        return Promise.resolve();
-      }
-      close() {
-        closedCount++;
-        return Promise.resolve();
-      }
+    reputation: {
+      socColleagues: 85,
+      itOperations: 85,
+      engineering: 85,
+      businessUnits: 85,
+      leadership: 85,
     },
   };
 
-  try {
-    const engine = new OfficeAudioEngine(DEFAULT_SETTINGS.audio);
-    engine.unlock();
-    const snap = evaluateAudioDirector({
-      phase: 'playing',
-      playMode: 'office',
-      totalMinutes: 30,
-      playerRoom: 'corridor',
-      weather: createInitialWeatherState(1998),
-      npcs: createInitialNpcs(),
-      soc: createInitialSocState(),
-      events: createInitialEventDirectorState(),
-      settings: DEFAULT_SETTINGS.audio,
-      dialogueOpen: false,
-      hasWarningBanner: false,
-    });
-    engine.updateAdaptiveState(0.5, snap, 2, 'Thunderstorm');
-    engine.play('click');
-    engine.play('alarm');
-    engine.play('relief');
-    engine.dispose();
-    assert.ok(stoppedCount >= 10, `expected >= 10 persistent audio nodes stopped, got ${stoppedCount}`);
-    assert.ok(disconnectedCount >= 10, 'all persistent audio nodes must disconnect');
-    assert.equal(closedCount, 1, 'AudioContext should close cleanly on dispose');
-  } finally {
-    if (origWindow === undefined) {
-      delete (globalThis as Record<string, unknown>).window;
-    } else {
-      (globalThis as Record<string, unknown>).window = origWindow;
-    }
-  }
+  assert.equal(evaluatePlayerPerformance(meritCareer, soc, npcs, 1, 2, '23:00', 2).promotedTo, undefined);
+  const r1 = evaluatePlayerPerformance(meritCareer, soc, npcs, 2, 3, '23:00', 2);
+  assert.equal(r1.promotedTo, 'junior_analyst');
+  const r2 = evaluatePlayerPerformance(r1.career, soc, npcs, 4, 5, '23:00', 4);
+  assert.equal(r2.promotedTo, 'soc_analyst');
+  const r3 = evaluatePlayerPerformance(r2.career, soc, npcs, 7, 8, '23:00', 7);
+  assert.equal(r3.promotedTo, 'senior_analyst');
+  const r4 = evaluatePlayerPerformance(r3.career, soc, npcs, 11, 12, '23:00', 11);
+  assert.equal(r4.promotedTo, 'night_watch_lead');
+
+  // Anti-deadlock ceiling guarantees progression at shifts 3, 6, 9, 13 even with low scores and 0 PIRs
+  const emptySoc = createInitialSocState();
+  let lowCareer = createInitialCareerState('Coaching Analyst');
+  lowCareer = {
+    ...lowCareer,
+    dimensions: {
+      triageJudgment: 32,
+      evidenceHandling: 32,
+      responseAppropriateness: 32,
+      documentation: 32,
+      collaboration: 32,
+      businessAwareness: 32,
+    },
+  };
+  assert.equal(evaluatePlayerPerformance(lowCareer, emptySoc, npcs, 2, 3, '23:00', 2).promotedTo, undefined);
+  const c1 = evaluatePlayerPerformance(lowCareer, emptySoc, npcs, 3, 4, '23:00', 3);
+  assert.equal(c1.promotedTo, 'junior_analyst');
+  const c2 = evaluatePlayerPerformance(c1.career, emptySoc, npcs, 6, 7, '23:00', 6);
+  assert.equal(c2.promotedTo, 'soc_analyst');
+  const c3 = evaluatePlayerPerformance(c2.career, emptySoc, npcs, 9, 10, '23:00', 9);
+  assert.equal(c3.promotedTo, 'senior_analyst');
+  const c4 = evaluatePlayerPerformance(c3.career, emptySoc, npcs, 13, 14, '23:00', 13);
+  assert.equal(c4.promotedTo, 'night_watch_lead');
 });
 
-test('Phase 10 (14): 7-day Event Director & Adaptive Audio continuous multi-day endurance verification', () => {
-  let clock = createInitialClock();
-  let weather = createInitialWeatherState(4242);
-  let npcs = createInitialNpcs();
-  let soc = createInitialSocState();
-  let career = createInitialCareerState('Alex Mercer');
-  let ops = createInitialOperationsState();
-  const needs = createInitialNeeds();
-  let director = createInitialEventDirectorState();
-  const observedMoods = new Set<string>();
-  const observedCategories = new Set<string>();
+test('Phase 10.1 action authority matrix, emergency senior authorization, evidence validation, and Shift #5 assist', () => {
+  // Verify rank permission matrix cleanly
+  assert.equal(resolveActionAuthority('soc_intern', 'enable_monitoring'), 'independent');
+  assert.equal(resolveActionAuthority('soc_intern', 'preserve_snapshot'), 'independent');
+  assert.equal(resolveActionAuthority('soc_intern', 'notify_owner'), 'independent');
+  assert.equal(resolveActionAuthority('soc_intern', 'quarantine_email'), 'senior_auth');
+  assert.equal(resolveActionAuthority('soc_intern', 'isolate_endpoint'), 'senior_auth');
+  assert.equal(resolveActionAuthority('soc_intern', 'initiate_recovery'), 'locked');
+  assert.equal(resolveActionAuthority('junior_analyst', 'quarantine_email'), 'independent');
+  assert.equal(resolveActionAuthority('junior_analyst', 'initiate_recovery'), 'senior_auth');
+  assert.equal(resolveActionAuthority('senior_analyst', 'initiate_recovery'), 'independent');
 
-  const totalStepMinutes = 7 * 24 * 60;
-  for (let m = 0; m < totalStepMinutes; m += 15) {
-    clock = advanceClock(clock, 15);
-    weather = stepWeatherSimulation(weather, clock.totalMinutes, clock.minuteOfDay, 4242);
-    npcs = stepAllNpcs(npcs, 15 * 2, clock.minuteOfDay).npcs;
-    soc = stepSocSimulation(soc, clock.totalMinutes, clock.minuteOfDay, 4242).soc;
-    career = stepCareerSimulation(career, soc, clock.totalMinutes, clock.day, clock.minuteOfDay).career;
-    ops = stepOperationsSimulation(
-      ops,
-      soc,
-      npcs,
-      career,
-      clock.totalMinutes,
-      clock.day,
-      formatClockTime(clock.minuteOfDay),
-    ).ops;
+  assert.equal(resolveToolAuthority('soc_intern', 'rollback'), 'senior_auth');
+  assert.equal(resolveToolAuthority('junior_analyst', 'rollback'), 'independent');
+  assert.equal(resolveToolAuthority('junior_analyst', 'delegation'), 'locked');
+  assert.equal(resolveToolAuthority('soc_analyst', 'delegation'), 'independent');
+  assert.equal(resolveToolAuthority('soc_analyst', 'rule_tuning'), 'independent');
+  assert.equal(resolveToolAuthority('senior_analyst', 'threat_hunt'), 'independent');
+  assert.equal(resolveToolAuthority('night_watch_lead', 'lead_upgrade'), 'independent');
 
-    // Simulate realistic analyst triage clearing handled alerts periodically so queue pressure fluctuates naturally
-    if (m % 90 === 0) {
-      const openAlert = soc.alerts.find((a) => a.status !== 'Closed');
-      if (openAlert) {
-        soc = transitionAlertStatus(soc, openAlert.id, 'Closed', 'Alex Mercer', formatClockTime(clock.minuteOfDay));
-      }
-    }
+  // Setup Shift #1 store as SOC Intern and trigger hr_phish_attachment at minute 10
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('InternTester');
+  assert.equal(store.getState().career.rankId, 'soc_intern');
+  store.getState().stepSimulationTick(10 * BASE_REAL_SECONDS_PER_SIM_MINUTE);
 
-    const ctx = buildEventDirectorContext({
-      day: clock.day,
-      minuteOfDay: clock.minuteOfDay,
-      totalMinutes: clock.totalMinutes,
-      weatherCondition: weather.condition,
-      npcs,
-      operations: ops,
-      playerNeeds: needs,
-      playerRoom: m % 90 === 0 ? 'server_room' : 'soc_floor',
-      soc,
-      career,
-      paranormalEventsEnabled: true,
-      seed: 4242,
-    });
+  const phishAlert = store.getState().soc.alerts.find((a) => a.scenarioKey === 'hr_phish_attachment');
+  assert.ok(phishAlert, 'Shift #1 phishing alert should generate at +10m');
+  const phishIncId = store.getState().openIncidentFromAlert(phishAlert.id)!;
+  assert.ok(phishIncId);
 
-    const stepRes = stepEventDirector(director, ctx);
-    director = stepRes.director;
-    assert.ok(director.activeEvents.length <= MAX_SIMULTANEOUS_EVENTS);
+  // 1. No pinned evidence -> Returned - More Proof Needed
+  const noProofRes = store
+    .getState()
+    .requestActionWithAuthority(phishIncId, 'quarantine_email', 'asteri0n-billing.example', phishAlert.id);
+  assert.equal(noProofRes.executed, false);
+  assert.equal(noProofRes.decision, 'Returned - More Proof Needed');
 
-    // Resolve any active event waiting on a player choice so the queue cycles realistically over 7 days
-    for (const active of [...director.activeEvents]) {
-      if (active.requiredActionHint) {
-        director = advanceEventChainForAction(director, active.requiredActionHint, ctx).director;
-      }
-      const updated = director.activeEvents.find((a) => a.instanceId === active.instanceId);
-      if (updated?.awaitingPlayerChoice && updated.pendingChoices.length > 0) {
-        const res = resolveDynamicEventChoice(
-          director,
-          updated.instanceId,
-          updated.pendingChoices[0].id,
-          ctx,
-          career,
-          npcs,
-          ops,
-          needs,
-        );
-        director = res.director;
-        career = res.career;
-        npcs = res.npcs;
-        ops = res.operations;
-      }
-    }
+  // 2. Pin ONLY Process event -> still insufficient for quarantine_email
+  const processEvtId = phishAlert.relatedEventIds.find((id) =>
+    store.getState().soc.events.find((e) => e.id === id)?.category === 'Process',
+  )!;
+  const emailEvtId = phishAlert.relatedEventIds.find((id) =>
+    store.getState().soc.events.find((e) => e.id === id)?.category === 'Email',
+  )!;
+  store.getState().togglePinEvidence(phishAlert.id, processEvtId);
+  const partialProofRes = store
+    .getState()
+    .requestActionWithAuthority(phishIncId, 'quarantine_email', 'asteri0n-billing.example', phishAlert.id);
+  assert.equal(partialProofRes.executed, false);
+  assert.equal(partialProofRes.decision, 'Returned - More Proof Needed');
 
-    for (const entry of director.journal) {
-      observedCategories.add(entry.category);
-    }
-
-    const audioSnap = evaluateAudioDirector({
-      phase: 'playing',
-      playMode: m % 60 === 0 ? 'soc' : 'office',
-      totalMinutes: clock.totalMinutes,
-      playerRoom: 'soc_floor',
-      weather,
-      npcs,
-      soc,
-      events: director,
-      settings: DEFAULT_SETTINGS.audio,
-      dialogueOpen: false,
-      hasWarningBanner: false,
-    });
-    observedMoods.add(audioSnap.mood);
-  }
-
-  assert.ok(director.totalEventsTriggered >= 15, `expected >= 15 dynamic events over 7 days, got ${director.totalEventsTriggered}`);
-  assert.ok(observedCategories.size >= 3, `expected >= 3 dynamic event categories over 7 days, got ${[...observedCategories].join(',')}`);
-  assert.ok(observedMoods.size >= 3, `expected >= 3 adaptive audio moods over 7 days, got ${[...observedMoods].join(',')}`);
+  // 3. Pin the 1 Email telemetry event -> satisfies Shift #1 quarantine_email requirement -> Approved!
+  store.getState().togglePinEvidence(phishAlert.id, emailEvtId);
+  const approvedRes = store
+    .getState()
+    .requestActionWithAuthority(phishIncId, 'quarantine_email', 'asteri0n-billing.example', phishAlert.id);
+  assert.equal(approvedRes.executed, true);
+  assert.equal(approvedRes.decision, 'Approved');
+  assert.ok(store.getState().soc.blockedIndicators.includes('asteri0n-billing.example'));
   assert.ok(
-    director.paranormalEventsTriggered <= Math.ceil(director.totalEventsTriggered * 0.35),
-    'Paranormal events must remain significantly rarer than everyday/SOC events',
+    store.getState().desktop.authorizationLog.some((r) => r.status === 'Approved' && r.actionId === 'quarantine_email'),
+  );
+
+  // 4. High blast radius / benign #CHG-219 overreaction returns Rejected - Business Impact
+  const vpnAlert = store.getState().soc.alerts.find((a) => a.id === 'ALRT-4018')!;
+  const vpnIncId = store.getState().openIncidentFromAlert(vpnAlert.id)!;
+  store.getState().togglePinEvidence(vpnAlert.id, vpnAlert.relatedEventIds[0]);
+  const impactReject = store
+    .getState()
+    .requestActionWithAuthority(vpnIncId, 'isolate_endpoint', 'AST-VPN-GW02', vpnAlert.id);
+  assert.equal(impactReject.executed, false);
+  assert.equal(impactReject.decision, 'Rejected - Business Impact');
+  assert.equal(store.getState().soc.isolatedAssetIds.includes('AST-VPN-GW02'), false);
+
+  // 5. Shift #5 supervised Marcus assist check for Junior Analyst (and does NOT unlock Delegation)
+  store.setState((s) => ({
+    career: {
+      ...s.career,
+      rankId: 'junior_analyst',
+      currentShiftIndex: 5,
+      currentShiftStartTotalMinutes: 0,
+    },
+    clock: { ...s.clock, day: 5, minuteOfDay: 22 * 60 + 16, totalMinutes: 16 },
+  }));
+  // Step to +17m -> Shift #5 AST-FIN-PAY01 alert + Marcus offer generate
+  store.getState().stepSimulationTick(BASE_REAL_SECONDS_PER_SIM_MINUTE);
+  const payrollAlert = store.getState().soc.alerts.find((a) => a.scenarioKey === 'shift5_payroll_noise');
+  assert.ok(payrollAlert, 'Shift #5 AST-FIN-PAY01 payroll alert should generate');
+  assert.equal(
+    canUseShift5SupervisedAssist('junior_analyst', 5, payrollAlert, store.getState().desktop),
+    true,
+  );
+  assert.ok(store.getState().desktop.chatMessages.some((m) => m.isShift5AssistOffer));
+
+  const assistRes = store.getState().acceptMarcusShift5Assist(payrollAlert.id);
+  assert.equal(assistRes.ok, true);
+  assert.equal(store.getState().desktop.shift5AssistUsed, true);
+  assert.equal(
+    store.getState().soc.alerts.find((a) => a.id === payrollAlert.id)?.status,
+    'Monitoring',
+  );
+
+  // General delegation remains locked for Junior Analyst even after Shift #5 assist
+  store.getState().delegateAlert('ALRT-4019', 'npc_priya');
+  assert.equal(
+    store.getState().operations.teamProfiles.find((p) => p.npcId === 'npc_priya')?.assignedAlertId,
+    null,
+  );
+
+  // Evidence evaluator sanity check
+  const directCheck = evaluateActionEvidenceEligibility(
+    'request_it_support',
+    [],
+    store.getState().desktop.tickets,
+    vpnAlert,
+  );
+  assert.equal(directCheck.eligible, true);
+  assert.equal(directCheck.verifiedTicketMatched, true);
+});
+
+test('Phase 10.1 intern rollback restrictions enforce clearing justification and active Stage-2 hold', () => {
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('Rollback Intern');
+  const alrt = store.getState().soc.alerts.find((a) => a.id === 'ALRT-4020')!;
+  const incId = store.getState().openIncidentFromAlert(alrt.id)!;
+  store.getState().executeIncidentResponse(incId, 'enable_monitoring', alrt.assetId);
+  const execActId = store.getState().soc.incidents.find((i) => i.id === incId)!.executedActions[0].id;
+
+  // 1. Missing clearing rationale returns Returned - More Proof Needed
+  const missingNote = store.getState().requestRollbackWithAuthority(incId, execActId, '');
+  assert.equal(missingNote.executed, false);
+  assert.equal(missingNote.decision, 'Returned - More Proof Needed');
+
+  // 2. Active Stage-2 malicious alert prevents intern rollback -> Rejected - Hold
+  let soc = store.getState().soc;
+  soc = setAlertClassification(soc, alrt.id, 'True Positive', 'Rollback Intern', '22:10');
+  soc = {
+    ...soc,
+    triggeredStage2Keys: ['hr_phish_attachment'],
+    alerts: soc.alerts.map((a) =>
+      a.id === alrt.id ? { ...a, scenarioKey: 'hr_phish_attachment' } : a,
+    ),
+  };
+  const stage2Hold = evaluateSeniorRollbackRequest({
+    soc,
+    rankId: 'soc_intern',
+    incidentId: incId,
+    executedActionId: execActId,
+    rationaleNote: 'User wants workstation back online now',
+    tickets: store.getState().desktop.tickets,
+    npcs: store.getState().npcs,
+    shiftIndex: 1,
+    day: 1,
+    timestamp: '22:15',
+    minuteOfDay: 22 * 60 + 15,
+    nextAuthSeq: 5,
+  });
+  assert.equal(stage2Hold.approved, false);
+  assert.equal(stage2Hold.decision, 'Rejected - Hold');
+
+  // 3. Clearing rationale approves intern rollback & Junior executes independently
+  const approvedRb = store
+    .getState()
+    .requestRollbackWithAuthority(incId, execActId, 'Verified benign maintenance completion');
+  assert.equal(approvedRb.executed, true);
+  assert.equal(approvedRb.decision, 'Approved');
+  assert.equal(
+    store.getState().soc.incidents.find((i) => i.id === incId)!.executedActions[0].status,
+    'Rolled Back',
+  );
+  assert.ok(
+    store.getState().desktop.authorizationLog.some((r) => r.requestKind === 'Rollback' && r.status === 'Approved'),
   );
 });
+
+test('Phase 10.1 Section D.1 deterministic clock formula, Hold accumulator preservation, and FPS invariance', () => {
+  assert.equal(getRealSecondsPerSimMinute(1), 2.0);
+  assert.equal(getRealSecondsPerSimMinute(2), 1.0);
+  assert.equal(getRealSecondsPerSimMinute(5), 0.4);
+
+  const runWithFramePattern = (speed: 1 | 2 | 5, frameDts: number[]) => {
+    const store = useNightwatchStore;
+    store.getState().startNewCareer('Determinism Analyst');
+    store.setState({ seed: 4242 });
+    store.getState().setSpeedMultiplier(speed);
+    for (const dt of frameDts) {
+      store.getState().stepSimulationTick(dt);
+    }
+    const s = store.getState();
+    return {
+      totalMinutes: s.clock.totalMinutes,
+      accumulator: s.simTimeAccumulator,
+      needs: s.player.needs,
+      npcCoords: s.npcs.map((n) => ({ id: n.id, x: n.position.x, z: n.position.z, act: n.activity })),
+      alertIds: s.soc.alerts.map((a) => a.id),
+      eventIds: s.soc.events.map((e) => e.id),
+      stage2: s.soc.triggeredStage2Keys,
+      weather: s.weather.condition,
+      chatCount: s.desktop.chatMessages.length,
+    };
+  };
+
+  // Run 20 real seconds at 1x (= 10 sim minutes) across 30 FPS (600 ticks), 60 FPS (1200 ticks), and 4x5s chunks
+  const frames30fps = Array.from({ length: 600 }, () => 20 / 600);
+  const frames60fps = Array.from({ length: 1200 }, () => 20 / 1200);
+  const framesCoarse = [5, 5, 5, 5];
+
+  const res30 = runWithFramePattern(1, frames30fps);
+  const res60 = runWithFramePattern(1, frames60fps);
+  const resCoarse = runWithFramePattern(1, framesCoarse);
+
+  assert.equal(resCoarse.totalMinutes, 10);
+  assert.equal(res30.totalMinutes, 10);
+  assert.equal(res60.totalMinutes, 10);
+  assert.deepEqual(res30.alertIds, resCoarse.alertIds);
+  assert.deepEqual(res60.alertIds, resCoarse.alertIds);
+  assert.deepEqual(res30.eventIds, resCoarse.eventIds);
+  assert.deepEqual(res60.eventIds, resCoarse.eventIds);
+  assert.deepEqual(res30.npcCoords, resCoarse.npcCoords);
+  assert.deepEqual(res60.npcCoords, resCoarse.npcCoords);
+  assert.deepEqual(res30.needs, resCoarse.needs);
+  assert.deepEqual(res60.needs, resCoarse.needs);
+  assert.deepEqual(res30.stage2, resCoarse.stage2);
+
+  // Speed 2x (10 real seconds = 10 sim mins) & 5x (4 real seconds = 10 sim mins) produce identical sim state
+  const res2x = runWithFramePattern(2, [2.5, 2.5, 2.5, 2.5]);
+  const res5x = runWithFramePattern(5, [1, 1, 1, 1]);
+  assert.equal(res2x.totalMinutes, 10);
+  assert.equal(res5x.totalMinutes, 10);
+  assert.deepEqual(res2x.alertIds, resCoarse.alertIds);
+  assert.deepEqual(res5x.alertIds, resCoarse.alertIds);
+  assert.deepEqual(res2x.npcCoords, resCoarse.npcCoords);
+  assert.deepEqual(res5x.npcCoords, resCoarse.npcCoords);
+
+  // Fractional accumulator survives Hold/resume & UI playMode transitions, resets on startNewCareer
+  const store = useNightwatchStore;
+  store.getState().startNewCareer('Hold Test');
+  store.getState().stepSimulationTick(1.0); // 0.5 sim minutes accumulated at 1x
+  assert.equal(store.getState().clock.totalMinutes, 0);
+  assert.ok(Math.abs(store.getState().simTimeAccumulator - 0.5) < 1e-9);
+
+  store.getState().toggleClockPause(); // Hold
+  store.getState().stepSimulationTick(10.0);
+  assert.equal(store.getState().clock.totalMinutes, 0);
+  assert.ok(Math.abs(store.getState().simTimeAccumulator - 0.5) < 1e-9);
+
+  store.getState().setPlayMode('soc');
+  store.getState().setPlayMode('office');
+  assert.ok(Math.abs(store.getState().simTimeAccumulator - 0.5) < 1e-9);
+
+  store.getState().toggleClockPause(); // Resume
+  store.getState().stepSimulationTick(1.0); // Completes 0.5 + 0.5 = 1 integer minute!
+  assert.equal(store.getState().clock.totalMinutes, 1);
+
+  // Shift archetype rotation keeps Calm/Quiet Watch balanced cleanly
+  assert.equal(selectNextShiftArchetype(4, 1998, ['Escalating Watch']), 'Quiet Watch');
+  assert.equal(selectNextShiftArchetype(5, 1998, ['Quiet Watch']), 'Critical Night');
+
+  // Desktop retention limits cap log/chat/files cleanly while retaining Runbooks
+  let desktop = createInitialDesktopState('Retention');
+  for (let i = 0; i < 150; i++) {
+    desktop = {
+      ...desktop,
+      chatMessages: [
+        {
+          id: `C-${i}`,
+          npcId: 'npc_marcus',
+          senderName: 'Marcus',
+          senderKind: 'npc',
+          day: 1,
+          simMinute: i,
+          timestamp: '22:00',
+          body: `Msg ${i}`,
+          read: true,
+        },
+        ...desktop.chatMessages,
+      ],
+    };
+  }
+  const prunedDesktop = pruneDesktopState(desktop);
+  assert.ok(prunedDesktop.chatMessages.length <= DEFAULT_RETENTION_LIMITS.maxChatMessages);
+  assert.ok(prunedDesktop.files.some((f) => f.folder === '/Runbooks'));
+});
+
 
 
 
